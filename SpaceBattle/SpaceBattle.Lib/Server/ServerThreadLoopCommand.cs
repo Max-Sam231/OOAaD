@@ -21,7 +21,15 @@ namespace SpaceBattle.Lib
         {
             while (_state.CanContinue)
             {
-                var command = Next();
+                ICommand command;
+                try
+                {
+                    command = Next();
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
 
                 try
                 {
@@ -40,7 +48,7 @@ namespace SpaceBattle.Lib
 
             if (!_scheduler.HasReady)
             {
-                return _inbox.Take();
+                return _inbox.Take(_state.HardStopToken);
             }
 
             if (_inboxTurn && _inbox.TryTake(out var message))

@@ -3,7 +3,7 @@ using App;
 
 namespace SpaceBattle.Lib
 {
-    public class ServerThread : ICommandReceiver
+    public class ServerThread : ITryCommandReceiver
     {
         private readonly Thread _thread;
         private readonly BlockingCollection<ICommand> _inbox;
@@ -20,9 +20,23 @@ namespace SpaceBattle.Lib
 
         public ServerThreadState State { get; }
 
+        public bool IsRunning => _thread.IsAlive;
+
         public void Receive(ICommand command)
         {
             _inbox.Add(command);
+        }
+
+        public void Receive(ICommand command, CancellationToken cancellationToken)
+        {
+            _inbox.Add(command, cancellationToken);
+        }
+
+        public bool TryReceive(ICommand command)
+        {
+            ArgumentNullException.ThrowIfNull(command);
+
+            return _inbox.TryAdd(command);
         }
 
         public void Start()

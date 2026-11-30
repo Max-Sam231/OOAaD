@@ -15,20 +15,7 @@ namespace SpaceBattle.Lib
 
         public void Execute()
         {
-            if (_game.Successor != null)
-            {
-                Ioc.Resolve<ICommand>("Game.Transfer", _game.Successor, _target).Execute();
-
-                return;
-            }
-
-            var codecs = Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs");
-            var json = GameSnapshotSerializer.Serialize(GameSnapshotBuilder.Build(_game, codecs));
-            var successor = Ioc.Resolve<TransferableGame>("Game.Restore", json, _target);
-
-            _game.Journal.Clear();
-            _game.Successor = successor;
-            _game.Location.RedirectTo(successor.Sending);
+            GameProxyFactory.ExecuteLocalTransfer(_game, _target);
         }
     }
 }

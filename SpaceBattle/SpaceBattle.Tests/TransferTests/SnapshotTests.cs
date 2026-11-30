@@ -29,6 +29,37 @@ namespace SpaceBattle.Test
             return new CommandDescription { Id = id, Type = "Commands.Move", GameItemId = 1 };
         }
 
+        private static TransferableGame CreateStubTransferableGame(
+            PendingCommandJournal journal,
+            EnumerableGameObjectRepository repository,
+            string rules,
+            int commandLimit)
+        {
+            var noopSending = new DelegatingGameCommandSending(_ => { });
+            return new TransferableGame(
+                "game-test",
+                new object(),
+                null!,
+                noopSending,
+                noopSending,
+                () => { },
+                journal,
+                repository,
+                rules,
+                "1.0.0",
+                "",
+                commandLimit,
+                new GameStepState(),
+                1,
+                Array.Empty<string>(),
+                false,
+                null,
+                new ActiveActionRegistry(),
+                new GameTransactions(),
+                new GameQuantumState(commandLimit),
+                Substitute.For<ICommand>());
+        }
+
         [Fact]
         public void Vector_Dimension_IsTheNumberOfCoordinates()
         {
@@ -126,12 +157,13 @@ namespace SpaceBattle.Test
             });
             var journal = new PendingCommandJournal();
             journal.Add(Describe("a"));
-            var game = new TransferableGame(null!, null!, null!, journal, repository, "Standard", 5);
+            var game = CreateStubTransferableGame(journal, repository, "Standard", 5);
 
             var json = GameSnapshotSerializer.Serialize(GameSnapshotBuilder.Build(game, _codecs));
             var snapshot = GameSnapshotSerializer.Deserialize(json);
 
             Assert.Contains("\"game_item_id\":1", json);
+            Assert.Equal(2, snapshot.SchemaVersion);
             Assert.Equal("Standard", snapshot.Rules);
             Assert.Equal(5, snapshot.CommandLimit);
             Assert.Equal("Commands.Move", Assert.Single(snapshot.Commands).Type);
@@ -144,14 +176,14 @@ namespace SpaceBattle.Test
         [InlineData("{")]
         [InlineData("null")]
         [InlineData("[]")]
-        [InlineData("{\"rules\":null,\"command_limit\":1}")]
-        [InlineData("{\"rules\":\"\",\"command_limit\":1}")]
-        [InlineData("{\"rules\":\"Standard\",\"command_limit\":0}")]
-        [InlineData("{\"rules\":\"Standard\",\"command_limit\":1,\"items\":null}")]
-        [InlineData("{\"rules\":\"Standard\",\"command_limit\":1,\"commands\":null}")]
-        [InlineData("{\"rules\":\"Standard\",\"command_limit\":1,\"items\":{\"1\":null}}")]
-        [InlineData("{\"rules\":\"Standard\",\"command_limit\":1,\"items\":{\"1\":{\"Fuel\":null}}}")]
-        [InlineData("{\"rules\":\"Standard\",\"command_limit\":1,\"commands\":[null]}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":null,\"command_limit\":1}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":\"\",\"command_limit\":1}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":\"Standard\",\"command_limit\":0}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":\"Standard\",\"command_limit\":1,\"items\":null}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":\"Standard\",\"command_limit\":1,\"commands\":null}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":\"Standard\",\"command_limit\":1,\"items\":{\"1\":null}}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":\"Standard\",\"command_limit\":1,\"items\":{\"1\":{\"Fuel\":null}}}")]
+        [InlineData("{\"game_id\":\"g1\",\"rules\":\"Standard\",\"command_limit\":1,\"commands\":[null]}")]
         public void Deserialize_InvalidSnapshot_ThrowsInvalidOperationException(string json)
         {
             Assert.Throws<InvalidOperationException>(() => GameSnapshotSerializer.Deserialize(json));
@@ -172,19 +204,20 @@ namespace SpaceBattle.Test
         }
 
         [Fact]
-        public void RedirectingSending_SendsToTheCurrentTarget()
+        public void ProxySending_WrapsDescriptionAndForwardsToProxyReceiver()
         {
-            var first = Substitute.For<IGameCommandSending>();
-            var second = Substitute.For<IGameCommandSending>();
+            var receiver = Substitute.For<ICommandReceiver>();
+            var command = Substitute.For<ICommand>();
             var description = Describe("a");
-            var redirecting = new RedirectingGameCommandSending(first);
+            var sending = new ProxyGameCommandSending(receiver, desc =>
+            {
+                Assert.Same(description, desc);
+                return command;
+            });
 
-            redirecting.Send(description);
-            redirecting.RedirectTo(second);
-            redirecting.Send(description);
+            sending.Send(description);
 
-            first.Received(1).Send(description);
-            second.Received(1).Send(description);
+            receiver.Received(1).Receive(command);
         }
 
         [Fact]
@@ -192,9 +225,8 @@ namespace SpaceBattle.Test
         {
             var command = Substitute.For<ICommand>();
             var receiver = Substitute.For<ICommandReceiver>();
-            var sending = Substitute.For<IGameCommandSending>();
             var journal = new PendingCommandJournal();
-            var game = new TransferableGame(null!, sending, null!, journal, new EnumerableGameObjectRepository(), "Standard", 1);
+            var game = CreateStubTransferableGame(journal, new EnumerableGameObjectRepository(), "Standard", 1);
 
             Assert.Throws<ArgumentNullException>(() => new JournaledCommand(null!, journal, "a"));
             Assert.Throws<ArgumentNullException>(() => new JournaledCommand(command, null!, "a"));
@@ -202,8 +234,10 @@ namespace SpaceBattle.Test
             Assert.Throws<ArgumentNullException>(() => new LocalGameCommandSending(null!, journal, _ => command));
             Assert.Throws<ArgumentNullException>(() => new LocalGameCommandSending(receiver, null!, _ => command));
             Assert.Throws<ArgumentNullException>(() => new LocalGameCommandSending(receiver, journal, null!));
-            Assert.Throws<ArgumentNullException>(() => new RedirectingGameCommandSending(null!));
-            Assert.Throws<ArgumentNullException>(() => new RedirectingGameCommandSending(sending).RedirectTo(null!));
+            Assert.Throws<ArgumentNullException>(() => new ProxyGameCommandSending(null!, _ => command));
+            Assert.Throws<ArgumentNullException>(() => new ProxyGameCommandSending(receiver, null!));
+            Assert.Throws<ArgumentNullException>(() => new ProxyGameCommandSending(receiver, _ => command).Send(null!));
+            Assert.Throws<ArgumentNullException>(() => game.RedirectLocation(null!));
             Assert.Throws<ArgumentNullException>(() => new DelegatingGameCommandSending(null!));
             Assert.Throws<ArgumentNullException>(() => new DelegatingCommand(null!));
             Assert.Throws<ArgumentNullException>(() => new TransferGameCommand(null!, null!));

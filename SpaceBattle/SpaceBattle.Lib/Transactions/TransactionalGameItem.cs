@@ -24,7 +24,15 @@ namespace SpaceBattle.Lib
 
         public object this[string key]
         {
-            get => _transactions.TryRead(_item, key, out var value) ? value : _item[key];
+            get
+            {
+                if (TryGetValue(key, out var value))
+                {
+                    return value;
+                }
+
+                throw new KeyNotFoundException($"The given key '{key}' was not present in the dictionary.");
+            }
             set
             {
                 if (!_transactions.TryWrite(_item, key, value))
@@ -51,12 +59,23 @@ namespace SpaceBattle.Lib
 
         public bool ContainsKey(string key)
         {
-            return View().ContainsKey(key);
+            return TryGetValue(key, out _);
         }
 
         public bool TryGetValue(string key, [MaybeNullWhen(false)] out object value)
         {
-            return View().TryGetValue(key, out value);
+            if (_transactions.TryRead(_item, key, out value, out var isDeleted))
+            {
+                return true;
+            }
+
+            if (isDeleted)
+            {
+                value = null;
+                return false;
+            }
+
+            return _item.TryGetValue(key, out value);
         }
 
         public bool Contains(KeyValuePair<string, object> item)
@@ -81,42 +100,48 @@ namespace SpaceBattle.Lib
 
         public bool Remove(string key)
         {
-            RequireNoTransaction();
+            if (!ContainsKey(key))
+            {
+                return false;
+            }
 
-            return _item.Remove(key);
+            if (!_transactions.TryRemove(_item, key))
+            {
+                return _item.Remove(key);
+            }
+
+            return true;
         }
 
         public bool Remove(KeyValuePair<string, object> item)
         {
-            RequireNoTransaction();
+            if (!TryGetValue(item.Key, out var value) || !Equals(value, item.Value))
+            {
+                return false;
+            }
 
-            return _item.Remove(item);
+            return Remove(item.Key);
         }
 
         public void Clear()
         {
-            RequireNoTransaction();
-            _item.Clear();
+            if (!_transactions.IsActive)
+            {
+                _item.Clear();
+                return;
+            }
+
+            foreach (var key in Keys)
+            {
+                _transactions.TryRemove(_item, key);
+            }
         }
 
-        private Dictionary<string, object> View()
+        public Dictionary<string, object> View()
         {
             var view = new Dictionary<string, object>(_item);
-
-            foreach (var write in _transactions.Pending(_item))
-            {
-                view[write.Key] = write.Value;
-            }
-
+            _transactions.ApplyPending(_item, view);
             return view;
-        }
-
-        private void RequireNoTransaction()
-        {
-            if (_transactions.IsActive)
-            {
-                throw new NotSupportedException("Keys cannot be removed from a game item while a transaction is open.");
-            }
         }
     }
 }

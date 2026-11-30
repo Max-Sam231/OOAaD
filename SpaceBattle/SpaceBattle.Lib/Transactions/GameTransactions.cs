@@ -4,14 +4,30 @@ namespace SpaceBattle.Lib
 {
     public class GameTransactions
     {
-        private readonly Stack<Dictionary<(IDictionary<string, object> Item, string Key), object>> _journals =
-            new Stack<Dictionary<(IDictionary<string, object> Item, string Key), object>>();
+        private static readonly object DeletedSentinel = new object();
+
+        private readonly List<Dictionary<(IDictionary<string, object> Item, string Key), object>> _journals =
+            new List<Dictionary<(IDictionary<string, object> Item, string Key), object>>();
+
+        private readonly List<ITransactionParticipant> _participants = new List<ITransactionParticipant>();
 
         public bool IsActive => _journals.Count > 0;
 
+        public void RegisterParticipant(ITransactionParticipant participant)
+        {
+            ArgumentNullException.ThrowIfNull(participant);
+
+            _participants.Add(participant);
+        }
+
         public void Begin()
         {
-            _journals.Push(new Dictionary<(IDictionary<string, object> Item, string Key), object>());
+            _journals.Add(GameTransactionsKeyFactory.CreateJournal());
+
+            foreach (var participant in _participants)
+            {
+                participant.Begin();
+            }
         }
 
         public void Commit()
@@ -20,7 +36,7 @@ namespace SpaceBattle.Lib
 
             if (IsActive)
             {
-                var outer = _journals.Peek();
+                var outer = _journals[^1];
 
                 foreach (var write in journal)
                 {
@@ -31,14 +47,31 @@ namespace SpaceBattle.Lib
             {
                 foreach (var write in journal)
                 {
-                    write.Key.Item[write.Key.Key] = write.Value;
+                    if (ReferenceEquals(write.Value, DeletedSentinel))
+                    {
+                        write.Key.Item.Remove(write.Key.Key);
+                    }
+                    else
+                    {
+                        write.Key.Item[write.Key.Key] = write.Value;
+                    }
                 }
+            }
+
+            foreach (var participant in _participants)
+            {
+                participant.Commit();
             }
         }
 
         public void Rollback()
         {
             Close();
+
+            for (var i = _participants.Count - 1; i >= 0; i--)
+            {
+                _participants[i].Rollback();
+            }
         }
 
         public bool TryWrite(IDictionary<string, object> item, string key, object value)
@@ -48,33 +81,70 @@ namespace SpaceBattle.Lib
                 return false;
             }
 
-            _journals.Peek()[(item, key)] = value;
+            _journals[^1][(item, key)] = value;
 
             return true;
         }
 
-        public bool TryRead(IDictionary<string, object> item, string key, [MaybeNullWhen(false)] out object value)
+        public bool TryRemove(IDictionary<string, object> item, string key)
         {
-            foreach (var journal in _journals)
+            if (!IsActive)
             {
-                if (journal.TryGetValue((item, key), out value))
+                return false;
+            }
+
+            _journals[^1][(item, key)] = DeletedSentinel;
+
+            return true;
+        }
+
+        public bool TryRead(
+            IDictionary<string, object> item,
+            string key,
+            [MaybeNullWhen(false)] out object value,
+            out bool isDeleted)
+        {
+            for (var i = _journals.Count - 1; i >= 0; i--)
+            {
+                if (_journals[i].TryGetValue((item, key), out var raw))
                 {
+                    if (ReferenceEquals(raw, DeletedSentinel))
+                    {
+                        value = null;
+                        isDeleted = true;
+                        return false;
+                    }
+
+                    value = raw;
+                    isDeleted = false;
                     return true;
                 }
             }
 
             value = null;
-
+            isDeleted = false;
             return false;
         }
 
-        public IEnumerable<KeyValuePair<string, object>> Pending(IDictionary<string, object> item)
+        internal void ApplyPending(IDictionary<string, object> item, IDictionary<string, object> view)
         {
-            return _journals
-                .Reverse()
-                .SelectMany(journal => journal)
-                .Where(write => ReferenceEquals(write.Key.Item, item))
-                .Select(write => KeyValuePair.Create(write.Key.Key, write.Value));
+            for (var i = 0; i < _journals.Count; i++)
+            {
+                foreach (var write in _journals[i])
+                {
+                    if (ReferenceEquals(write.Key.Item, item))
+                    {
+                        if (ReferenceEquals(write.Value, DeletedSentinel))
+                        {
+                            view.Remove(write.Key.Key);
+                        }
+                        else
+                        {
+                            view[write.Key.Key] = write.Value;
+                        }
+                    }
+                }
+            }
         }
 
         private Dictionary<(IDictionary<string, object> Item, string Key), object> Close()
@@ -84,7 +154,9 @@ namespace SpaceBattle.Lib
                 throw new InvalidOperationException("No transaction is open.");
             }
 
-            return _journals.Pop();
+            var last = _journals[^1];
+            _journals.RemoveAt(_journals.Count - 1);
+            return last;
         }
     }
 }
