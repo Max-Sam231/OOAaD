@@ -1,21 +1,29 @@
 # SpaceBattle (OOAnD) — Memory Bank Context
 
 ## 1. Project Overview & Team
-Educational server-side space-combat game engine for the Object-Oriented Analysis and Design course (2nd semester). Game rules, entity types, composite actions, and atomic operation ordering (`BurnFuel before Move`) are constructed dynamically via registrations inside `IoC` scopes. 1st-semester state is preserved on branch `archive`.
+Server-side space-combat game engine for the Object-Oriented Analysis and Design course (2nd semester). Game rules, entity types, composite actions, and atomic operation order (`CheckFuel before Move`) are declared in JSON rules and assembled dynamically inside `IoC` scopes (`INV-1..INV-9`).
 
 * **Team:** Maxim Maryutin, Ivan Chvalyuk, Dmitry Zyuzin.
-* **Stack:** C# / `.NET 10` (`SpaceBattle/SpaceBattle.sln`: `SpaceBattle.Lib`, `SpaceBattle.Tests`), xUnit, NSubstitute, Coverlet (**mandatory threshold: `100%` line and `100%` branch**).
+* **Canonical Repo & Baseline:** Team GitHub lineage `SpaceBattle/` (`origin/main` `4efb0a0` + Fork A `adapter-codegen` `b0f65b0` + Fork B `game-transactions` `dd1fe75` = **121 `.cs` files @ 100%/100%**; `SpaceBattle/SpaceBattle.sln`, CI `working-directory: SpaceBattle`). Always develop from the canonical git clone root (never inside ignored `контекст/`).
+* **Stack:** C# / `.NET 10`, ASP.NET Core Kestrel (WebSockets), xUnit, NSubstitute, Coverlet (**mandatory threshold: `100%` line and `100%` branch**), Roslyn (`Microsoft.CodeAnalysis.CSharp 4.12.0`).
 
 ## 2. Closed Binary Contracts (`SpaceBattle/Common/`)
-Binaries from the base course delivery (not decompiled or modified):
+Binaries are carried over from the course base package without decompilation or modification:
 
-* **`SpaceBattle/Common/core.dll` (`namespace App`):**
+* **`Common/core.dll` (`namespace App`):**
   * `public interface ICommand { void Execute(); }`
   * `public static class Ioc { public static T Resolve<T>(string dependency, params object[] args); }`
   * Base container strategy update key: `"Update Ioc Resolve Dependency Strategy"`.
-* **`SpaceBattle/Common/scopes.dll` (`namespace App.Scopes`):**
+* **`Common/scopes.dll` (`namespace App.Scopes`):**
   * `public class InitCommand : ICommand` — one-time initialization of the root scope tree (`new InitCommand().Execute()`).
-  * Scope & registration keys: `"IoC.Register"`, `"IoC.Scope.Create"`, `"IoC.Scope.Create.Empty"`, `"IoC.Scope.Current"`, `"IoC.Scope.Current.Set"`, `"IoC.Scope.Current.Clear"`, `"IoC.Scope.Parent"`.
+  * Scope & registration keys:
+    * `"IoC.Register"` — `(string key, Func<object[], object> strategy)` → `ICommand`
+    * `"IoC.Scope.Create"` — `(object? parentScope)` → `object` (new scope)
+    * `"IoC.Scope.Create.Empty"` → `object`
+    * `"IoC.Scope.Current"` → `object` (current thread/context scope)
+    * `"IoC.Scope.Current.Set"` — `(object scope)` → `ICommand`
+    * `"IoC.Scope.Current.Clear"` → `ICommand`
+    * `"IoC.Scope.Parent"` → `object`
 
 ## 3. Current Modules & IoC Keys (`SpaceBattle/`)
 * **Value types:** `Vector` (`sealed class`, defensive array clone, 0 LINQ, `Dimension`), `Angle` (`readonly struct`, per-instance `Denominator`, default `8`, overflow-safe `+`, zero static state per `INV-8`) (`SpaceBattle.Lib/Struct/`).
