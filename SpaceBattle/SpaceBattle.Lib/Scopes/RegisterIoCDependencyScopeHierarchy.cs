@@ -1,3 +1,4 @@
+using System.Runtime.Loader;
 using App;
 
 namespace SpaceBattle.Lib
@@ -42,7 +43,8 @@ namespace SpaceBattle.Lib
                     args[0],
                     (ICommand)args[1],
                     (ScopedAssemblyCatalog)args[2],
-                    (IReadOnlyList<ICommand>)args[3]));
+                    (IReadOnlyList<ICommand>)args[3],
+                    args.Length > 4 ? (AssemblyLoadContext)args[4] : AssemblyLoadContext.Default));
             Register("Scopes.Game.Create", _ => Ioc.Resolve<object>("IoC.Scope.Create", proxyScope));
             Register("Scopes.HotReload", args => new HotReloadGameBaseScopeCommand((string)args[0]));
             Register(
