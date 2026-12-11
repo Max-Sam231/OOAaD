@@ -1,21 +1,29 @@
 # SpaceBattle (OOAnD) — Memory Bank Context
 
 ## 1. Project Overview & Team
-Educational server-side space-combat game engine for the Object-Oriented Analysis and Design course (2nd semester). Game rules, entity types, composite actions, and atomic operation ordering (`BurnFuel before Move`) are constructed dynamically via registrations inside `IoC` scopes. 1st-semester state is preserved on branch `archive`.
+Server-side space-combat game engine for the Object-Oriented Analysis and Design course (2nd semester). Game rules, entity types, composite actions, and atomic operation order (`CheckFuel before Move`) are declared in JSON rules and assembled dynamically inside `IoC` scopes (`INV-1..INV-9`).
 
 * **Team:** Maxim Maryutin, Ivan Chvalyuk, Dmitry Zyuzin.
-* **Stack:** C# / `.NET 10` (`SpaceBattle/SpaceBattle.sln`: `SpaceBattle.Lib`, `SpaceBattle.Server`, `SpaceBattle.Tests`), xUnit, NSubstitute, Coverlet (**mandatory threshold: `100%` line and `100%` branch**).
+* **Canonical Repo & Baseline:** Team GitHub lineage `SpaceBattle/` (`origin/main` `4efb0a0` + Fork A `adapter-codegen` `b0f65b0` + Fork B `game-transactions` `dd1fe75` = **121 `.cs` files @ 100%/100%**; `SpaceBattle/SpaceBattle.sln`: `SpaceBattle.Lib`, `SpaceBattle.Server`, `SpaceBattle.Tests`, CI `working-directory: SpaceBattle`). Always develop from the canonical git clone root (never inside ignored `контекст/`).
+* **Stack:** C# / `.NET 10`, ASP.NET Core Kestrel (WebSockets), xUnit, NSubstitute, Coverlet (**mandatory threshold: `100%` line and `100%` branch**), Roslyn (`Microsoft.CodeAnalysis.CSharp 4.12.0`).
 
 ## 2. Closed Binary Contracts (`SpaceBattle/Common/`)
-Binaries from the base course delivery (not decompiled or modified):
+Binaries are carried over from the course base package without decompilation or modification:
 
-* **`SpaceBattle/Common/core.dll` (`namespace App`):**
+* **`Common/core.dll` (`namespace App`):**
   * `public interface ICommand { void Execute(); }`
   * `public static class Ioc { public static T Resolve<T>(string dependency, params object[] args); }`
   * Base container strategy update key: `"Update Ioc Resolve Dependency Strategy"`.
-* **`SpaceBattle/Common/scopes.dll` (`namespace App.Scopes`):**
+* **`Common/scopes.dll` (`namespace App.Scopes`):**
   * `public class InitCommand : ICommand` — one-time initialization of the root scope tree (`new InitCommand().Execute()`).
-  * Scope & registration keys: `"IoC.Register"`, `"IoC.Scope.Create"`, `"IoC.Scope.Create.Empty"`, `"IoC.Scope.Current"`, `"IoC.Scope.Current.Set"`, `"IoC.Scope.Current.Clear"`, `"IoC.Scope.Parent"`.
+  * Scope & registration keys:
+    * `"IoC.Register"` — `(string key, Func<object[], object> strategy)` → `ICommand`
+    * `"IoC.Scope.Create"` — `(object? parentScope)` → `object` (new scope)
+    * `"IoC.Scope.Create.Empty"` → `object`
+    * `"IoC.Scope.Current"` → `object` (current thread/context scope)
+    * `"IoC.Scope.Current.Set"` — `(object scope)` → `ICommand`
+    * `"IoC.Scope.Current.Clear"` → `ICommand`
+    * `"IoC.Scope.Parent"` → `object`
 
 ## 3. Current Modules & IoC Keys (`SpaceBattle/`)
 * **Value types:** `Vector` (`sealed class`, defensive array clone, 0 LINQ, `Dimension`), `Angle` (`readonly struct`, per-instance `Denominator`, default `8`, overflow-safe `+`, zero static state per `INV-8`) (`SpaceBattle.Lib/Struct/`).
@@ -58,8 +66,9 @@ Binaries from the base course delivery (not decompiled or modified):
   * `new RegisterIoCDependencyTransactions().Execute()`, run in a game scope, registers `"Game.Transactions"` (the game's `GameTransactions`), `"Game.Item.Transactional"` (dictionary -> `TransactionalGameItem`), `"Commands.InTransaction"` (`ICommand` -> `InTransactionCommand`).
   * Inside `InTransactionCommand` writes to transactional items go to a journal; commit of the outermost transaction applies them, an exception rolls back and is rethrown. Transactions nest; they never run concurrently because a game is single-threaded.
   * `TransactionalGameItem` is an `IDictionary<string, object>`, so commands, adapters and `MacroCommand` are unchanged. `Remove` and `Clear` throw `NotSupportedException` while a transaction is open. Only writes to transactional items are undone, not sent commands or repository changes.
-* **Declarative JSON rules (`SpaceBattle.Lib/Rules/`, `D-011`, `D-018`, `D-019`, spec `docs/designs/02-rules-and-scope-hot-reload.md`):**
-  * `RegisterIoCDependencyGameRules` registers in L2B `GameBaseScope_vN`: `"Game.Rules.Parse"` (`json` → `GameRulesConfig`), `"Game.Rules.Apply"` (`config` → `RegisterGameRulesCommand`), `"Game.Rules.RegisterNamed"` (`(ruleName, json)` → registers `"Game.Rules.<name>"`), plus L4-overridable defaults `"Game.Item.Create"`, `"Game.Entity.Template.Resolve"`, `"Game.Victory.TargetType"` (`"Ship"`), `"Commands.InTransaction"` (pass-through), `"Game.State.Reindex"` (`"Commands.Empty"`).
+* **Declarative JSON & Text rules (`SpaceBattle.Lib/Rules/`, `D-011`, `D-018`, `D-019`, `D-022`, spec `docs/designs/02-rules-and-scope-hot-reload.md`):**
+  * `RegisterIoCDependencyGameRules` registers in L2B `GameBaseScope_vN`: `"Game.Rules.Parse"` (`json` → `GameRulesConfig`), `"Game.Rules.TextToJson"` (`(rulesText[, version])` → `game-rules.json`), `"Game.Rules.ParseText"` (`(rulesText[, version])` → `GameRulesConfig`), `"Game.Rules.Apply"` (`config` → `RegisterGameRulesCommand`), `"Game.Rules.RegisterNamed"` (`(ruleName, json)` → registers `"Game.Rules.<name>"`), plus L4-overridable defaults `"Game.Item.Create"`, `"Game.Entity.Template.Resolve"`, `"Game.Victory.TargetType"` (`"Ship"`), `"Commands.InTransaction"` (pass-through), `"Game.State.Reindex"` (`"Commands.Empty"`).
+  * `GameRulesTextBuilder` translates 4-clause Russian rule text (`В игре есть ...`, `<Entity> может ...`, `<Action> включает ...`, `<StepA> до <StepB>`) into canonical `game-rules.json` (`templates` `"AllowedActions"` + normalized `Commands.<Step>` + `"<A> before <B>"`).
   * `GameRulesParserBuilder` + `TopologicalOrderBuilder` parse `game-rules.json` (`version`, `entities`, `actions`, optional `victory_target`, `templates`, `collisions`) via `System.Text.Json` with cloned `JsonElement`s, duplicate-key rejection, `CompareOrdinal` collision-pair normalization, deterministic `SortedSet<int>` Kahn sort for `"A before B"`, and cross-action `"Macro.<X>"` cycle detection.
   * `RegisterGameRulesCommand` registers in L4 `GameScope`: `"Game.Rules.Version"`, `"Game.Rules.Config"`, optional `"Game.Victory.TargetType"`, `"Specs.<action>"`, `"Macro.<action>"` (via untouched `CreateMacroCommandStrategy` + `"Commands.InTransaction"`), `"Game.Entity.Template.<type>"` / `"Game.Entity.Template.Resolve"` (lazy `"Snapshot.Codecs"` resolution across hot-reload), `"Game.Collision.Handle.<A>.<B>"`, initial entities via `"Game.Item.Create"`, and calls `"Game.State.Reindex"`.
 * **4-level scope tree & lock-free plugin hot-reload (`SpaceBattle.Lib/Scopes/`, `D-012`, `D-020`, spec `docs/designs/02-rules-and-scope-hot-reload.md`):**
@@ -82,6 +91,7 @@ Binaries from the base course delivery (not decompiled or modified):
   * `origin/feature/IsCollision`, `origin/feature/collision-data-processor` — `QuadrantCollisionDetector` + 1000-object dataset; no open PR.
 * Harness merged into `main` on 2026-11-13 (PR #67). `.agents/hooks.json` uses tool names of another agent runtime (`run_command`, `replace_file_content`); under Claude Code the gates do not fire automatically — run them by hand (commands in `README.md`).
 * `main` is protected by ruleset `auto merge`: changes only via PR, 0 required approvals, required check `build-test-coverage` (strict).
+* Verified 2026-11-28 on `feature/spec-02-rules-and-hot-reload` (Spec `02` + `D-022` + `ALC` fix): 360 tests pass, `100%` line / `100%` branch, `spec-review` `CLEAN`.
 * Verified 2026-11-27 on `feature/spec-03-server-endpoint` (Spec `03`): 383 tests pass, `100%` line (`2841/2841`) / `100%` branch (`660/660`) incl. `SpaceBattle.Server/Program.cs`, `ooand-lint-gate --check-all` 0 errors / 0 warnings, `dotnet format --verify-no-changes` clean, `spec-review` (`code-reviewer-qa`) `CLEAN`.
 * [x] Archived 1st-semester `main` to `archive` and deployed team harness in `main` (`D-001`).
 * [x] Remediated `ooand-lint-gate` & `dotnet format` violations in `SpaceBattle/` (`D-002`, `docs/designs/linter-compliance-cleanup.md`).
