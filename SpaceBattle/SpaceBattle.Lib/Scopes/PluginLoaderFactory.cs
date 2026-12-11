@@ -45,7 +45,7 @@ namespace SpaceBattle.Lib
             }
 
             var catalog = ScopedAssemblyCatalogFactory.CreateWithPlugins(assemblies, images);
-            return new PluginBatch(catalog, registrationCommands);
+            return new PluginBatch(catalog, registrationCommands, loadContext);
         }
 
         private static bool IsRegistrationCommand(Type type)

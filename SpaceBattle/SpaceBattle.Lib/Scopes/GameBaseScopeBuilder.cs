@@ -1,3 +1,4 @@
+using System.Runtime.Loader;
 using App;
 
 namespace SpaceBattle.Lib
@@ -10,10 +11,21 @@ namespace SpaceBattle.Lib
             ScopedAssemblyCatalog catalog,
             IReadOnlyList<ICommand> registrationCommands)
         {
+            return Build(rootScope, baseInitializer, catalog, registrationCommands, AssemblyLoadContext.Default);
+        }
+
+        public object Build(
+            object rootScope,
+            ICommand baseInitializer,
+            ScopedAssemblyCatalog catalog,
+            IReadOnlyList<ICommand> registrationCommands,
+            AssemblyLoadContext loadContext)
+        {
             ArgumentNullException.ThrowIfNull(rootScope);
             ArgumentNullException.ThrowIfNull(baseInitializer);
             ArgumentNullException.ThrowIfNull(catalog);
             ArgumentNullException.ThrowIfNull(registrationCommands);
+            ArgumentNullException.ThrowIfNull(loadContext);
 
             var baseScope = Ioc.Resolve<object>("IoC.Scope.Create", rootScope);
 
@@ -21,6 +33,10 @@ namespace SpaceBattle.Lib
                 baseScope,
                 new DelegatingCommand(() =>
                 {
+                    Ioc.Resolve<ICommand>(
+                        "IoC.Register",
+                        "Scopes.Plugins.LoadContext",
+                        (Func<object[], object>)(_ => loadContext)).Execute();
                     new RegisterIoCDependencyAdapterFactory(catalog).Execute();
                     new RegisterIoCDependencyCommandFactory(catalog).Execute();
                     baseInitializer.Execute();

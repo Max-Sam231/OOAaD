@@ -201,6 +201,7 @@ namespace SpaceBattle.Test
             Assert.Throws<ArgumentNullException>(() => builder.Build(_rootScope, null!, catalog, Array.Empty<ICommand>()));
             Assert.Throws<ArgumentNullException>(() => builder.Build(_rootScope, noop, null!, Array.Empty<ICommand>()));
             Assert.Throws<ArgumentNullException>(() => builder.Build(_rootScope, noop, catalog, null!));
+            Assert.Throws<ArgumentNullException>(() => builder.Build(_rootScope, noop, catalog, Array.Empty<ICommand>(), null!));
             Assert.Throws<ArgumentNullException>(() => new ScopedAssemblyCatalog(null!, Array.Empty<MetadataReference>()));
             Assert.Throws<ArgumentNullException>(() => new ScopedAssemblyCatalog(Array.Empty<System.Reflection.Assembly>(), null!));
             Assert.Throws<ArgumentNullException>(() => ScopedAssemblyCatalogFactory.FromAssemblies(null!));
@@ -208,6 +209,40 @@ namespace SpaceBattle.Test
             Assert.Throws<ArgumentNullException>(() => ScopedAssemblyCatalogFactory.CreateWithPlugins(Array.Empty<System.Reflection.Assembly>(), null!));
             Assert.Throws<ArgumentNullException>(() => new PluginBatch(null!, Array.Empty<ICommand>()));
             Assert.Throws<ArgumentNullException>(() => new PluginBatch(catalog, null!));
+            Assert.Throws<ArgumentNullException>(() => new PluginBatch(catalog, Array.Empty<ICommand>(), null!));
+
+            var defaultBatch = new PluginBatch(catalog, Array.Empty<ICommand>());
+            Assert.Same(System.Runtime.Loader.AssemblyLoadContext.Default, defaultBatch.LoadContext);
+        }
+
+        [Fact]
+        public void ScopesBaseBuild_WithFourArguments_DefaultsLoadContextAndBuildsScope()
+        {
+            var serverScope = Ioc.Resolve<object>("IoC.Scope.Create", _rootScope);
+            var baseInitializer = new DelegatingCommand(() =>
+                Ioc.Resolve<ICommand>("IoC.Register", "Base.Built", (Func<object[], object>)(_ => "ok")).Execute());
+
+            object builtScope = null!;
+
+            new InSeparateScopeCommand(
+                serverScope,
+                new DelegatingCommand(() =>
+                {
+                    new RegisterIoCDependencyScopeHierarchy(_rootScope, baseInitializer).Execute();
+                    builtScope = Ioc.Resolve<object>(
+                        "Scopes.Base.Build",
+                        _rootScope,
+                        baseInitializer,
+                        ScopedAssemblyCatalogFactory.CreateDefault(),
+                        Array.Empty<ICommand>());
+                })).Execute();
+
+            string resolved = null!;
+            new InSeparateScopeCommand(
+                builtScope,
+                new DelegatingCommand(() => resolved = Ioc.Resolve<string>("Base.Built"))).Execute();
+
+            Assert.Equal("ok", resolved);
         }
     }
 }

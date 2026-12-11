@@ -23,7 +23,8 @@ namespace SpaceBattle.Lib
                 rootScope,
                 baseInitializer,
                 batch.Catalog,
-                batch.RegistrationCommands);
+                batch.RegistrationCommands,
+                batch.LoadContext);
 
             holder.Swap(nextBaseScope);
         }

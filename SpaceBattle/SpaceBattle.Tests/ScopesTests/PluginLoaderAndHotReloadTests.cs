@@ -1,3 +1,4 @@
+using System.Runtime.Loader;
 using App;
 using App.Scopes;
 using Microsoft.CodeAnalysis;
@@ -404,6 +405,106 @@ namespace SpaceBattle.Test
                 gameScope,
                 new DelegatingCommand(() => marker = Ioc.Resolve<string>("Base.Marker"))).Execute();
             Assert.Equal("still-v1", marker);
+        }
+
+        [Fact]
+        public void PluginLoadContext_SurvivesGcBetweenLoadBuildAndRuntimeExecution_AndIsHeldByBaseScope()
+        {
+            var dir = CreateTempDir();
+            var source = """
+                using System.Collections.Generic;
+                using App;
+                using SpaceBattle.Lib;
+
+                [assembly: Dependency(typeof(SpaceBattle.GcPlugin.IGcPluginObject), "Computed", typeof(SpaceBattle.GcPlugin.GcHelper), "Compute")]
+
+                namespace SpaceBattle.GcPlugin
+                {
+                    public interface IGcPluginObject
+                    {
+                        int Value { get; set; }
+                        int Computed { get; }
+                    }
+
+                    public class GcHelper
+                    {
+                        public static object Compute(object[] args)
+                        {
+                            return (int)((IDictionary<string, object>)args[0])["Value"] + 42;
+                        }
+                    }
+
+                    public class GcActionCommand : ICommand
+                    {
+                        private readonly IGcPluginObject _obj;
+
+                        public GcActionCommand(IGcPluginObject obj)
+                        {
+                            _obj = obj;
+                        }
+
+                        public void Execute()
+                        {
+                            _obj.Value = _obj.Computed;
+                        }
+                    }
+
+                    public class RegisterGcPluginCommand : ICommand
+                    {
+                        public void Execute()
+                        {
+                            new RegisterIoCDependencyAdapter(typeof(IGcPluginObject)).Execute();
+                            new RegisterIoCDependencyCommandWithAdapter("Commands.GcAction", typeof(GcActionCommand)).Execute();
+                        }
+                    }
+                }
+                """;
+            EmitPluginDll("GcPlugin", source, Path.Combine(dir, "GcPlugin.dll"));
+
+            var serverScope = Ioc.Resolve<object>("IoC.Scope.Create", _rootScope);
+            var baseInit = new DelegatingCommand(() => { });
+            object gameScope = null!;
+
+            new InSeparateScopeCommand(
+                serverScope,
+                new DelegatingCommand(() =>
+                {
+                    new RegisterIoCDependencyScopeHierarchy(_rootScope, baseInit).Execute();
+                    var holder = Ioc.Resolve<ScopeParentHolder>("Server.Scope.Holder");
+                    gameScope = Ioc.Resolve<object>("Scopes.Game.Create");
+
+                    var batch = Ioc.Resolve<PluginBatch>("Scopes.Plugins.Load", dir);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+
+                    var nextBaseScope = Ioc.Resolve<object>(
+                        "Scopes.Base.Build",
+                        _rootScope,
+                        baseInit,
+                        batch.Catalog,
+                        batch.RegistrationCommands,
+                        batch.LoadContext);
+
+                    holder.Swap(nextBaseScope);
+                })).Execute();
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            var item = new Dictionary<string, object> { ["Value"] = 8 };
+            AssemblyLoadContext resolvedAlc = null!;
+            new InSeparateScopeCommand(
+                gameScope,
+                new DelegatingCommand(() =>
+                {
+                    Ioc.Resolve<ICommand>("Commands.GcAction", item).Execute();
+                    resolvedAlc = Ioc.Resolve<AssemblyLoadContext>("Scopes.Plugins.LoadContext");
+                })).Execute();
+
+            Assert.Equal(50, item["Value"]);
+            Assert.True(resolvedAlc.IsCollectible);
         }
     }
 }
