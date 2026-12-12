@@ -1,4 +1,6 @@
-namespace SpaceBattle.Lib
+using SpaceBattle.Lib;
+
+namespace SpaceBattle.Server.Api
 {
     public interface IStepValidating
     {

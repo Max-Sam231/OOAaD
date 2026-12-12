@@ -6,6 +6,7 @@ using App;
 using NSubstitute;
 using SpaceBattle.Lib;
 using SpaceBattle.Server;
+using SpaceBattle.Server.Api;
 
 namespace SpaceBattle.Test
 {

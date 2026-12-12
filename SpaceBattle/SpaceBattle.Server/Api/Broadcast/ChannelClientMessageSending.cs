@@ -1,7 +1,6 @@
 using System.Threading.Channels;
-using SpaceBattle.Lib;
 
-namespace SpaceBattle.Server
+namespace SpaceBattle.Server.Api
 {
     public sealed class ChannelClientMessageSending : IClientMessageSending
     {

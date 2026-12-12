@@ -2,8 +2,9 @@ using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
+using SpaceBattle.Lib;
 
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server.Api
 {
     public sealed class CommandMessageFactory : ICommandMessageDecoding
     {

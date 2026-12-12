@@ -1,4 +1,4 @@
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server.Api
 {
     public enum MessageRoutingStatus
     {

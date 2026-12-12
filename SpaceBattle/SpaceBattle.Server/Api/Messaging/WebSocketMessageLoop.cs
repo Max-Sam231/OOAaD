@@ -1,7 +1,6 @@
 using System.Net.WebSockets;
-using SpaceBattle.Lib;
 
-namespace SpaceBattle.Server
+namespace SpaceBattle.Server.Api
 {
     public sealed class WebSocketMessageLoop
     {

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
+using SpaceBattle.Lib;
 
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server.Api
 {
     public interface ICommandMessageDecoding
     {

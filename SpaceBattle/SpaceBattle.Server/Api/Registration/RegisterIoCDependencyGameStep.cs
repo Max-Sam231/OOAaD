@@ -1,6 +1,7 @@
 using App;
+using SpaceBattle.Lib;
 
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server.Api
 {
     public sealed class RegisterIoCDependencyGameStep : ICommand
     {

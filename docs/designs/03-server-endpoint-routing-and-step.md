@@ -1,7 +1,7 @@
 # Spec 03: Тонкий хост `SpaceBattle.Server`, WebSocket-эндпоинт, $O(1)$ маршрутизация, валидация `step` и бенчмарки
 
-> **Статус:** Zero-Decision дельта-спецификация (**Track B — Teammate 2**, параллельно с Spec `02` и `04`, 0 пересечений файлов; уточнена по `D-023` для MVC-слоёв `SpaceBattle.Server`)  
-> **Связанные решения:** [`D-010`](../DECISIONS.md), [`D-013`](../DECISIONS.md), [`D-017`](../DECISIONS.md), [`D-018`](../DECISIONS.md), [`D-019`](../DECISIONS.md), [`D-020`](../DECISIONS.md), [`D-023`](../DECISIONS.md)  
+> **Статус:** Zero-Decision дельта-спецификация (**Track B — Teammate 2**, параллельно с Spec `02` и `04`, 0 пересечений файлов; уточнена по `D-023` для MVC-слоёв `SpaceBattle.Server` и `D-024` для консолидации `SpaceBattle.Lib/Endpoint/` в `SpaceBattle.Server/Api/`)  
+> **Связанные решения:** [`D-010`](../DECISIONS.md), [`D-013`](../DECISIONS.md), [`D-017`](../DECISIONS.md), [`D-018`](../DECISIONS.md), [`D-019`](../DECISIONS.md), [`D-020`](../DECISIONS.md), [`D-023`](../DECISIONS.md), [`D-024`](../DECISIONS.md)  
 > **Зависимости:** [`01-reconciliation-and-value-types.md`](01-reconciliation-and-value-types.md) (сведённый `origin/*` + `Angle`/`Vector`)  
 > **Инварианты:** `INV-1`, `INV-2`, `INV-3`, `INV-5`, `INV-7`, `INV-8`, `INV-9`
 
@@ -122,7 +122,7 @@ Spec `03` **переиспользует без модификации** рас�
 - **`MessageRoutingStatus`** (`enum`: `Accepted`, `GameNotFound`, `QueueFull`), **`IGameEndpointRoute`** (`bool TryRoute(CommandDescription message)`), **`IGameRouter`** (`Route`, `Register`, `Unregister`, `TryGetRoute`) — определены в Spec `01`.
 - **`IGameReceiverTable`** (`void Set(string gameId, IGameCommandSending target)`, `bool RemoveIfSame(string gameId, IGameCommandSending expected)`, `bool TryGet(string gameId, [MaybeNullWhen(false)] out IGameCommandSending target)`, `IReadOnlyCollection<string> GameIds`) — единая однопоточная таблица потока для Spec `03` и Spec `04`.
 
-#### Контур маршрутизации и доставки (`SpaceBattle.Lib/Endpoint/`)
+#### Контур маршрутизации и доставки (`SpaceBattle.Server/Api/`)
 - **`GameRouter : IGameRouter`**: потокобезопасная $O(1)$ реализация на `ConcurrentDictionary<string, IGameEndpointRoute>`.
 - **`GameReceiverTable : IGameReceiverTable`**: однопоточная реализация на обычном `Dictionary<string, IGameCommandSending>` (0 блокировок). `Set` перезаписывает привязку внутри потока (подмена `LocalEndpointGameSending` ↔ `GameProxy`), `RemoveIfSame` удаляет запись только при `ReferenceEquals(current, expected)`.
 - **`ThreadGameEndpointRoute : IGameEndpointRoute`**:
@@ -153,7 +153,7 @@ Spec `03` **переиспользует без модификации** рас�
     - `EncodeTickState(string gameId, long step, string status, string? winner, IReadOnlyGameObjectRepository repository, IGameObjectIdSource idSource, SnapshotValueCodecs codecs)` → `ReadOnlyMemory<byte>`;
     - `EncodeGameOver(string gameId, long step, string winner, IReadOnlyDictionary<string, int> aliveShips)` → `ReadOnlyMemory<byte>` (формат `{"kind":"game_over","game_id":...,"step":...,"status":"finished","winner":...,"alive_ships":{...}}`).
 
-#### Контур валидации шага и рассылки состояния (`SpaceBattle.Lib/Endpoint/`)
+#### Контур валидации шага и рассылки состояния (`SpaceBattle.Server/Api/`)
 - **`GameStepState`** (живёт в `GameScope`):
   - `public long CurrentStep { get; private set; }` (старт `0`)
   - `public long MaxFutureDelta { get; }` (по умолчанию `0`, проверка `>= 0` в конструкторе)
@@ -258,42 +258,46 @@ Spec `03` **переиспользует без модификации** рас�
 
 ### 1. Изменяемые и создаваемые файлы
 
-> **Общие контракты, потребляемые из Spec `01` (не создаются и не изменяются в Spec `03`):** `SpaceBattle/SpaceBattle.Lib/Transfer/CommandDescription.cs`, `MessageRoutingStatus`, `IGameEndpointRoute`, `IGameRouter`, `IGameReceiverTable`.
+> **Общие контракты (`D-024`):** `SpaceBattle/SpaceBattle.Lib/Transfer/CommandDescription.cs` остаётся в `SpaceBattle.Lib` (игровой движок не знает про сервер); весь слой API (`Broadcast`, `Controllers`, `Messaging`, `Registration`, `Routing`, `Steps`) консолидирован в единой папке `SpaceBattle/SpaceBattle.Server/Api/` (`namespace SpaceBattle.Server.Api` / `SpaceBattle.Server.Api.Controllers`) без создания нового проекта.
 
 | Действие | Файл (относительно корня канонического репозитория) | Точное назначение и ограничения `ooand-lint-gate` / `INV-*` |
 | :--- | :--- | :--- |
 | **Modify** | `SpaceBattle/SpaceBattle.sln` | Подключить проект `SpaceBattle.Server\SpaceBattle.Server.csproj` (Debug/Release). |
 | **Modify** | `SpaceBattle/SpaceBattle.Tests/SpaceBattle.Tests.csproj` | Добавить `<ProjectReference Include="..\SpaceBattle.Server\SpaceBattle.Server.csproj" />`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/GameRouter.cs` | $O(1)$ реализация `IGameRouter` (Spec `01`) на `ConcurrentDictionary<string, IGameEndpointRoute>`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/GameReceiverTable.cs` | Однопоточная реализация `IGameReceiverTable` (Spec `01`: `Set`, `RemoveIfSame`, `TryGet`, `GameIds`) на `Dictionary<string, IGameCommandSending>`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/ThreadGameEndpointRoute.cs` | Реализация `IGameEndpointRoute` через `Func<ICommand, bool>` и фабрику `DeliverMessageCommand` (0 `new`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/DeliverMessageCommand.cs` | Полиморфная доставка в `IGameCommandSending` из `IGameReceiverTable` (при отсутствии `gameId` — ранний `return`; 0 `is`/`as`/`switch`/`new`/`IDictionary`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/LocalEndpointGameSending.cs` | `IGameCommandSending` над `(ICommandReceiver, Func<CommandDescription, ICommand>)` — совместим с `SchedulingCommandReceiver` и `PendingCommandJournal` (Spec `04`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/InterpretMessageCommand.cs` | Валидация `"Game.Step.Validate"` + исполнение `"Game.Message.Command"` внутри `GameScope` (0 `new`/`IDictionary`/`switch`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/CommandArguments.cs` | Иммутабельный `sealed class` (`Get<T>`, `Contains`, `Count`) над `IReadOnlyDictionary<string, object>`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/ICommandMessageDecoding.cs` | `-ing` интерфейс декодирования входящего JSON и кодирования ошибок. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/CommandMessageFactory.cs` | *(Infra `Factory`)* Реализация `ICommandMessageDecoding`, `DecodeArguments` (`SnapshotValueCodecs`), `EncodeError`, `EncodeTickState`, `EncodeGameOver`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/GameStepState.cs` | Состояние шага игры (`CurrentStep`, `MaxFutureDelta`, `Advance`, `Restore`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/IStepValidating.cs` | `-ing` интерфейс `bool Validate(CommandDescription message);`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/NonBlockingStepValidating.cs` | Реализация `IStepValidating` (`CurrentStep <= Step <= CurrentStep + MaxFutureDelta`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/IClientMessageSending.cs` | `-ing` интерфейс `TrySend(ReadOnlyMemory<byte>)`, `Complete()`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/IGameConnectionRegistry.cs` | `Subscribe`, `Unsubscribe`, `Publish`, `GetConnectionCount`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/GameConnectionRegistry.cs` | Потокобезопасный реестр подписок с очисткой пустых игр и $O(1)$ неблокирующим `Publish`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/BroadcastGameStateCommand.cs` | Команда публикации тикового снапшота игры в `"Server.Connections"` из `GameBaseScope_vN` (0 `new`/`IDictionary`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/RegisterIoCDependencyEndpoint.cs` | *(Infra `Register`)* Регистрация L2A хост-ключей (`"Server.Router"`, `"Server.Ingress.Paused"`, `"Server.Thread.TryEnqueue"`, `"Endpoint.*"` — создаёт `ThreadGameEndpointRoute`, `LocalEndpointGameSending`, `DeliverMessageCommand` напрямую в `Register*`). |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/RegisterIoCDependencyEndpointGameBase.cs` | *(Infra `Register`)* `baseInitializer`-команда для L2B `GameBaseScope_vN`: регистрирует `"Exception.Handle"`, `"Server.Connections"`, `"Commands.InterpretMessage"`, `"Game.Item.Owner"` (`"OwnerId"`), `"Game.Message.Authorize"`, `"Game.Message.Command"` (1-arg vs 2-arg), `"Game.State.{Serialize,Broadcast}"`. |
-| **Create** | `SpaceBattle/SpaceBattle.Lib/Endpoint/RegisterIoCDependencyGameStep.cs` | *(Infra `Register`)* Регистрация L4 `"Game.Step.{State,Current,Validate,Advance}"` внутри `GameScope`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/MessageRoutingStatus.cs` | `enum MessageRoutingStatus { Accepted, GameNotFound, QueueFull }`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/IGameEndpointRoute.cs` | `bool TryRoute(CommandDescription message);`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/IGameRouter.cs` | `Route`, `Register`, `Unregister`, `TryGetRoute` (0 `-able`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/IGameReceiverRegistry.cs` | `Set`, `RemoveIfSame`, `TryGet`, `GameIds` над `IGameCommandSending` (`D-021`, 0 `-able`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/GameRouter.cs` | $O(1)$ реализация `IGameRouter` на `ConcurrentDictionary<string, IGameEndpointRoute>`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/GameReceiverRegistry.cs` | Однопоточная реализация `IGameReceiverRegistry` (`Set`, `RemoveIfSame`, `TryGet`, `GameIds`) на `Dictionary<string, IGameCommandSending>`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/ThreadGameEndpointRoute.cs` | Реализация `IGameEndpointRoute` через `Func<ICommand, bool>` и фабрику `DeliverMessageCommand` (0 `new`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/DeliverMessageCommand.cs` | Полиморфная доставка в `IGameCommandSending` из `IGameReceiverRegistry` (при отсутствии `gameId` — ранний `return`; 0 `is`/`as`/`switch`/`new`/`IDictionary`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Routing/LocalEndpointGameSending.cs` | `IGameCommandSending` над `(ICommandReceiver, Func<CommandDescription, ICommand>)` — совместим с `SchedulingCommandReceiver` и `PendingCommandJournal` (Spec `04`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Messaging/InterpretMessageCommand.cs` | Валидация `"Game.Step.Validate"` + исполнение `"Game.Message.Command"` внутри `GameScope` (0 `new`/`IDictionary`/`switch`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Messaging/CommandArguments.cs` | Иммутабельный `sealed class` (`Get<T>`, `Contains`, `Count`) над `IReadOnlyDictionary<string, object>`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Messaging/ICommandMessageDecoding.cs` | `-ing` интерфейс декодирования входящего JSON и кодирования ошибок. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Messaging/CommandMessageFactory.cs` | *(Infra `Factory`)* Реализация `ICommandMessageDecoding`, `DecodeArguments` (`SnapshotValueCodecs`), `EncodeError`, `EncodeTickState`, `EncodeGameOver`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Messaging/WebSocketMessageLoop.cs` | Тестируемый цикл `ReceiveAsync`/`DrainOutboundAsync` поверх `abstract class WebSocket` с `Func<bool> isIngressPaused`, буфером `maxMessageBytes + 1` и linked CTS (0 `switch`, 0 `ArraySegment`, 0 `IoC.Scope`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Messaging/WebSocketSessionFactory.cs` | *(Infra `Factory`)* Создание bounded outbound `Channel`, `ChannelClientMessageSending` и `WebSocketMessageLoop` на каждое WebSocket-соединение. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Steps/GameStepState.cs` | Состояние шага игры (`CurrentStep`, `MaxFutureDelta`, `Advance`, `Restore`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Steps/IStepValidating.cs` | `-ing` интерфейс `bool Validate(CommandDescription message);`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Steps/NonBlockingStepValidating.cs` | Реализация `IStepValidating` (`CurrentStep <= Step <= CurrentStep + MaxFutureDelta`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Broadcast/IClientMessageSending.cs` | `-ing` интерфейс `TrySend(ReadOnlyMemory<byte>)`, `Complete()`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Broadcast/ChannelClientMessageSending.cs` | `IClientMessageSending` + `ChannelReader<ReadOnlyMemory<byte>> Reader` (0 `new`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Broadcast/IGameConnectionRegistry.cs` | `Subscribe`, `Unsubscribe`, `Publish`, `GetConnectionCount`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Broadcast/GameConnectionRegistry.cs` | Потокобезопасный реестр подписок с очисткой пустых игр и $O(1)$ неблокирующим `Publish`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Broadcast/BroadcastGameStateCommand.cs` | Команда публикации тикового снапшота игры в `"Server.Connections"` из `GameBaseScope_vN` (0 `new`/`IDictionary`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Registration/RegisterIoCDependencyEndpoint.cs` | *(Infra `Register`)* Регистрация L2A хост-ключей (`"Server.Router"`, `"Server.Ingress.Paused"`, `"Server.Thread.TryEnqueue"`, `"Endpoint.*"` — создаёт `ThreadGameEndpointRoute`, `LocalEndpointGameSending`, `DeliverMessageCommand` напрямую в `Register*`). |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Registration/RegisterIoCDependencyEndpointGameBase.cs` | *(Infra `Register`)* `baseInitializer`-команда для L2B `GameBaseScope_vN`: регистрирует `"Exception.Handle"`, `"Server.Connections"`, `"Commands.InterpretMessage"`, `"Game.Item.Owner"` (`"OwnerId"`), `"Game.Message.Authorize"`, `"Game.Message.Command"` (1-arg vs 2-arg), `"Game.State.{Serialize,Broadcast}"`. |
+| **Create** | `SpaceBattle/SpaceBattle.Server/Api/Registration/RegisterIoCDependencyGameStep.cs` | *(Infra `Register`)* Регистрация L4 `"Game.Step.{State,Current,Validate,Advance}"` внутри `GameScope`. |
 | **Create** | `SpaceBattle/SpaceBattle.Server/SpaceBattle.Server.csproj` | `Microsoft.NET.Sdk.Web`, `net10.0`, ссылки на `SpaceBattle.Lib`, `core.dll`, `scopes.dll` (0 новых NuGet). |
 | **Create** | `SpaceBattle/SpaceBattle.Server/Program.cs` | `public static Task Main(string[] args) => ServerBootstrap.RunAsync(args, CancellationToken.None);` (0 веток). |
 | **Create** | `SpaceBattle/SpaceBattle.Server/ServerOptions.cs` | `sealed class` параметров хоста (не `record`). |
 | **Create** | `SpaceBattle/SpaceBattle.Server/IServerExceptionRecording.cs` | `-ing` интерфейс `Record(ICommand command, Exception exception)`, `IReadOnlyCollection<Exception> Snapshot()`. |
 | **Create** | `SpaceBattle/SpaceBattle.Server/ServerExceptionRecording.cs` | Потокобезопасная реализация на `ConcurrentQueue<Exception>` для `"Exception.Handle"`. |
-| **Create** | `SpaceBattle/SpaceBattle.Server/ChannelClientMessageSending.cs` | `IClientMessageSending` + `ChannelReader<ReadOnlyMemory<byte>> Reader` (0 `new`). |
-| **Create** | `SpaceBattle/SpaceBattle.Server/WebSocketMessageLoop.cs` | Тестируемый цикл `ReceiveAsync`/`DrainOutboundAsync` поверх `abstract class WebSocket` с `Func<bool> isIngressPaused`, буфером `maxMessageBytes + 1` и linked CTS (0 `switch`, 0 `ArraySegment`, 0 `IoC.Scope`). |
 | **Create** | `SpaceBattle/SpaceBattle.Server/ServerRuntimeContext.cs` | Иммутабельный `sealed class` (не `record`) с потокобезопасными ссылками, разрешёнными из `serverScope` (`Router`, `IsIngressPaused`, `Connections`, `Decoder`, `Options`, `ExecuteHotReload`, `ExecuteShutdown`). |
 | **Create** | `SpaceBattle/SpaceBattle.Server/ServerRegisterController.cs` | *(Infra `Register`)* Единый Composition Root / контроллер регистрации: инициализация `InitCommand`, разделение L2A `serverScope` / L2B `GameBaseScope_vN` (`baseInitializer`), регистрация `Server.Admin.*`, загрузка `--plugins-dir`, сборка `ServerRuntimeContext` и создание `WebSocketSessionFactory`. |
 | **Create** | `SpaceBattle/SpaceBattle.Server/Api/ApiRouter.cs` | MVC-роутер: `ConfigureServices` регистрирует `ServerRuntimeContext`, `WebSocketSessionFactory` и `AddControllers().AddApplicationPart(typeof(ApiRouter).Assembly)`; `MapRoutes` вызывает `UseWebSockets()` и `MapControllers()` (`0 new`, `0 switch`, OCP `INV-3`). |
-| **Create** | `SpaceBattle/SpaceBattle.Server/Api/WebSocketSessionFactory.cs` | *(Infra `Factory`)* Создание bounded outbound `Channel`, `ChannelClientMessageSending` и `WebSocketMessageLoop` на каждое WebSocket-соединение. |
 | **Create** | `SpaceBattle/SpaceBattle.Server/Api/Controllers/HealthController.cs` | MVC `[ApiController]`, `[Route("health")]`, `[HttpGet]` (`0 new`). |
 | **Create** | `SpaceBattle/SpaceBattle.Server/Api/Controllers/WebSocketController.cs` | MVC `[ApiController]`, `[Route("ws")]`, `[HttpGet]` (апгрейд WebSocket, подписка/отписка в `IGameConnectionRegistry`, запуск цикла через `WebSocketSessionFactory`, `0 new`). |
 | **Create** | `SpaceBattle/SpaceBattle.Server/Api/Controllers/AdminController.cs` | MVC `[ApiController]`, `[Route("admin")]`: `[HttpPost("shutdown")]` и `[HttpPost("hot-reload")]` (`0 new`). |

@@ -235,3 +235,14 @@
   2. **Option B (Rejected):** Minimal API route lambdas inline in `ServerBootstrap.cs` or custom wrapper interfaces — hides explicit MVC controllers and attribute routes.
 * **Decision:** Adopt **Option A**.
 * **Consequences & Invariants:** Satisfies `INV-1`, `INV-2`, `INV-3` (new endpoint groups such as Spec `04`'s `/migrate/*` are added as new MVC controllers without editing `ApiRouter` or `ServerBootstrap`), `INV-7`, `INV-8` (100% line/branch coverage, zero comments), and `INV-9`. Updates `docs/designs/03-server-endpoint-routing-and-step.md`.
+
+---
+
+## D-024 — Consolidate `SpaceBattle.Lib/Endpoint/` into `SpaceBattle.Server/Api/` (Game vs Server Layer Separation) (2026-12-12)
+* **Status:** Accepted (`Refines D-010, D-013, D-021, D-023`)
+* **Context / Task Prompt:** Keeping endpoint routing, messaging, broadcast, and step-validation files in `SpaceBattle.Lib/Endpoint/` alongside `SpaceBattle.Server/Api/` created two separate API/endpoint folders across the game library and server host, blurring the boundary where the game engine (`SpaceBattle.Lib`) should have zero knowledge of server endpoints or network messaging, without introducing a third `.csproj` project.
+* **Options Considered:**
+  1. **Option A (Chosen):** Move all 23 files from `SpaceBattle/SpaceBattle.Lib/Endpoint/{Broadcast,Messaging,Registration,Routing,Steps}/` into `SpaceBattle/SpaceBattle.Server/Api/{Broadcast,Messaging,Registration,Routing,Steps}/` under `namespace SpaceBattle.Server.Api`, move server WebSocket transport helpers (`ChannelClientMessageSending.cs` → `Api/Broadcast/`, `WebSocketMessageLoop.cs` and `WebSocketSessionFactory.cs` → `Api/Messaging/`) into the same `Api/` layer, remove `SpaceBattle.Lib/Endpoint/`, and keep zero references from `SpaceBattle.Lib` to `SpaceBattle.Server`.
+  2. **Option B (Rejected):** Keep two folders (`SpaceBattle.Lib/Api/` + `SpaceBattle.Server/Api/`) or create a new `SpaceBattle.Api.csproj` — leaves duplicated folder structure or adds an unwanted third project.
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** `SpaceBattle.Lib` remains a pure game engine with zero server/endpoint knowledge; `SpaceBattle.Server/Api/` is the single unified API layer (MVC controllers + routing + messaging + broadcast + step validation + IoC registration) with zero new projects. Future server-aware components in Specs `04`/`05` that consume `IGameRouter` / `CommandArguments` / `RegisterIoCDependencyGameStep` either live in `SpaceBattle.Server/Api/` or resolve them through IoC keys (`INV-1`). Satisfies `INV-1..INV-9` and preserves 100%/100% Coverlet coverage. Updates `docs/designs/03-server-endpoint-routing-and-step.md`.

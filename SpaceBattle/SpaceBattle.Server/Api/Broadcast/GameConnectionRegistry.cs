@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server.Api
 {
     public sealed class GameConnectionRegistry : IGameConnectionRegistry
     {

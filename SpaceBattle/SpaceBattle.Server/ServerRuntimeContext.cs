@@ -1,4 +1,4 @@
-using SpaceBattle.Lib;
+using SpaceBattle.Server.Api;
 
 namespace SpaceBattle.Server
 {

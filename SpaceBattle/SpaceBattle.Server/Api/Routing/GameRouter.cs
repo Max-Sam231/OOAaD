@@ -1,7 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using SpaceBattle.Lib;
 
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server.Api
 {
     public sealed class GameRouter : IGameRouter
     {
