@@ -220,3 +220,18 @@
   2. **Option B (Rejected):** Replace `game-rules.json` with a standalone text parser inside `GameRulesParserBuilder` (breaks typed `SnapshotValueCodecs` entity definitions, `collisions`, `victory_target`, and `GameSnapshot` JSON transport).
 * **Decision:** Adopt **Option A**.
 * **Consequences & Invariants:** Satisfies `INV-1`, `INV-2` (zero `switch`), `INV-3`, `INV-4`, `INV-8` (100% line/branch coverage), and `INV-9`. Adds 1 translator file (`GameRulesTextBuilder.cs`) + 1 test file (`GameRulesTextBuilderTests.cs`) to `docs/designs/02-rules-and-scope-hot-reload.md` without modifying `GameRulesParserBuilder` or `GameRulesConfig`.
+
+---
+
+## D-023 — Layered `SpaceBattle.Server` Architecture with ASP.NET Core MVC Controllers & `ApiRouter` (2026-12-12)
+* **Status:** Accepted (`Refines D-013, D-017`)
+* **Context / Task Prompt:** In Spec `03`, `SpaceBattle.Server/ServerBootstrap.cs` combined three distinct concerns in a single method: (1) IoC/scope/plugin Composition Root registration, (2) HTTP/WebSocket route mapping and endpoint handlers (`/health`, `/ws`, `/admin/shutdown`, `/admin/hot-reload`), and (3) `WebApplication` host lifecycle. Separating these into explicit MVC layers improves readability, Open-Closed extensibility (`INV-3`), and testability while maintaining 100%/100% Coverlet coverage (`INV-8`).
+* **Options Considered:**
+  1. **Option A (Chosen):** Classic ASP.NET Core MVC layered architecture in `SpaceBattle.Server/`:
+     * **`ServerRegisterController` + `ServerRuntimeContext`:** Dedicated Composition Root (`Register*` infra marker) initializing `InitCommand`, L2A `serverScope`, L2B `GameBaseScope_vN` initializer, admin commands, `--plugins-dir` loading, and producing `ServerRuntimeContext` (plain `sealed class`, not `record` per `D-017`) + `WebSocketSessionFactory`.
+     * **`Api/ApiRouter.cs`:** Registers `ServerRuntimeContext`, `WebSocketSessionFactory`, and `services.AddControllers().AddApplicationPart(typeof(ApiRouter).Assembly)` in `ConfigureServices`, and calls `app.UseWebSockets()` + `app.MapControllers()` in `MapRoutes` (`0 new`, `0 switch`).
+     * **`Api/Controllers/`:** Explicit `ControllerBase` controllers with `[ApiController]` and attribute routing (`HealthController` at `/health`, `WebSocketController` at `/ws`, `AdminController` at `/admin/{shutdown,hot-reload}`), keeping all controllers `new`-free (`INV-1`) by delegating WebSocket session creation to `Api/WebSocketSessionFactory.cs`.
+     * **Thin `ServerBootstrap`:** Keeps existing public `RunAsync` signatures intact and handles only Kestrel host lifecycle.
+  2. **Option B (Rejected):** Minimal API route lambdas inline in `ServerBootstrap.cs` or custom wrapper interfaces — hides explicit MVC controllers and attribute routes.
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** Satisfies `INV-1`, `INV-2`, `INV-3` (new endpoint groups such as Spec `04`'s `/migrate/*` are added as new MVC controllers without editing `ApiRouter` or `ServerBootstrap`), `INV-7`, `INV-8` (100% line/branch coverage, zero comments), and `INV-9`. Updates `docs/designs/03-server-endpoint-routing-and-step.md`.
