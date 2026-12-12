@@ -48,7 +48,10 @@ namespace SpaceBattle.Test
                 Assert.Contains("POST migrate/start", routes);
                 Assert.Contains("POST migrate/import", routes);
                 Assert.Contains("POST migrate/forward", routes);
-                Assert.Equal(7, routes.Count);
+                Assert.Contains("GET replay/{gameId}", routes);
+                Assert.Contains("POST replay/seek", routes);
+                Assert.Contains("POST replay/branch", routes);
+                Assert.Equal(10, routes.Count);
             }
             finally
             {

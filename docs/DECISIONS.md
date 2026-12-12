@@ -235,3 +235,18 @@
   2. **Option B (Rejected):** Minimal API route lambdas inline in `ServerBootstrap.cs` or custom wrapper interfaces — hides explicit MVC controllers and attribute routes.
 * **Decision:** Adopt **Option A**.
 * **Consequences & Invariants:** Satisfies `INV-1`, `INV-2`, `INV-3` (new endpoint groups such as Spec `04`'s `/migrate/*` are added as new MVC controllers without editing `ApiRouter` or `ServerBootstrap`), `INV-7`, `INV-8` (100% line/branch coverage, zero comments), and `INV-9`. Updates `docs/designs/03-server-endpoint-routing-and-step.md`.
+
+---
+
+## D-024 — Deterministic Match Replay, Time-Travel Seek & "What-If" Rule Branching (2026-12-12)
+* **Status:** Accepted (`Extends D-011, D-014, D-015, D-023`)
+* **Context / Task Prompt:** SpaceBattle already represents initial game state as `GameSnapshot` v2 (`D-014`), player actions as serializable `CommandDescription` (`D-010`, `D-013`), rules as `game-rules.json` (`D-011`), and atomic execution via in-memory 2PC (`D-015`). Recording full frame-by-frame snapshots is heavy and fragile, whereas event-sourced deterministic replay (`initial_snapshot` + committed `CommandDescription[]`) enables lightweight `.replay.json` export, step-level rewind (`toStep`), determinism verification, and "What-If" branching under modified rules — without mutating any existing domain commands (`INV-3`).
+* **Options Considered:**
+  1. **Option A (Chosen):** Pure OCP (`git A`) `SpaceBattle.Lib/Replay/` + MVC `ReplayController`:
+     * **`TransactionalReplayRecorder : IMatchReplayRecording, ITransactionParticipant`:** Attaches to an existing `TransferableGame` via `"Replay.Start"`, captures `InitialSnapshot` via `GameSnapshotBuilder.Build`, registers itself on `game.Transactions`, and decorates L4 `"Game.Message.Authorize"` with `RecordMessageCommand` inside `"Commands.InTransaction"` — so unauthorized or rolled-back commands are never persisted in the replay log. Guarded with a lightweight lock on the committed list for thread-safe read-only export via `"Server.Replays"` (`IMatchReplayRegistry`).
+     * **`MatchReplayBuilder` (`"Replay.Seek"` / `"Replay.Branch"`):** Replays `initial_snapshot` + `commands` deterministically inside a temporary isolated L4 `GameScope` (`parent = Server.Scope.Proxy`, `depth == 4`, zero side effects on live games) up to optional `toStep`, optionally overriding `rules_config` ("What-If"), returning `GameSnapshot` v2 or spawning a new live game via `"Game.Restore"`.
+     * **`ReplayController` + `ReplayEndpointBuilder` (`SpaceBattle.Server/Api/`):** Auto-discovered MVC controller exposing `GET /replay/{gameId}`, `POST /replay/seek`, and `POST /replay/branch` (0 edits to `ApiRouter`, `ServerBootstrap`, `Game`, or domain commands).
+  2. **Option B (Rejected):** Store full `GameSnapshot` after every tick (high memory/CPU overhead on every command and does not support "What-If" re-execution under altered rules).
+  3. **Option C (Rejected):** Edit `InterpretMessageCommand` or `Game` directly to log commands (violates `INV-3` Open-Closed Principle).
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** Satisfies `INV-1`, `INV-2` (0 `switch`), `INV-3` (pure `git A` extension), `INV-5` (`IMatchReplayRecording`), `INV-7` (`depth == 4`, thread-safe export), `INV-8` (100% line/branch coverage, 0 comments, 0 `record`), and `INV-9`. Affects `docs/designs/06-match-replay-and-time-travel.md`.

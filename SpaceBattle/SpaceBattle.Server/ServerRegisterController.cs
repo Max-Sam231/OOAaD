@@ -71,6 +71,7 @@ namespace SpaceBattle.Server
                         Register("Endpoint.GameBase.Initializer", _ => endpointGameBaseInitializer);
                         new RegisterIoCDependencyScopeHierarchy(rootScope, endpointGameBaseInitializer).Execute();
                         new RegisterIoCDependencyTransferableGame().Execute();
+                        new RegisterIoCDependencyReplay().Execute();
 
                         var runtime = Ioc.Resolve<ServerRuntimeState>("Server.Runtime.State");
                         for (var w = 0; w < serverOptions.WorkerThreadCount; w++)
