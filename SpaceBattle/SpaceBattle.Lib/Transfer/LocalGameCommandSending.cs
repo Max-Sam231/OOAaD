@@ -20,8 +20,9 @@ namespace SpaceBattle.Lib
 
         public void Send(CommandDescription description)
         {
-            _journal.Add(description);
-            _game.Receive(_createCommand(description));
+            var normalized = GameSnapshotBuilder.EnsureId(description);
+            _journal.Add(normalized);
+            _game.Receive(_createCommand(normalized));
         }
     }
 }

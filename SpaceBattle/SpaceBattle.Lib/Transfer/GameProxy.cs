@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
 using App;
 
 namespace SpaceBattle.Lib
@@ -45,11 +44,6 @@ namespace SpaceBattle.Lib
         public void MarkQuarantineElapsed()
         {
             Volatile.Write(ref _quarantineElapsed, 1);
-        }
-
-        public bool TryDequeueBuffered([MaybeNullWhen(false)] out ICommand command)
-        {
-            return _queue.TryDequeue(out command);
         }
 
         public void Retire()

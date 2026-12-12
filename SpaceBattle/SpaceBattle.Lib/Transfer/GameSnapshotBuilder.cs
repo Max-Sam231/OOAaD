@@ -65,6 +65,25 @@ namespace SpaceBattle.Lib
             return result;
         }
 
+        internal static CommandDescription EnsureId(CommandDescription description)
+        {
+            if (!string.IsNullOrEmpty(description.Id))
+            {
+                return description;
+            }
+
+            return new CommandDescription
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                GameId = description.GameId,
+                PlayerId = description.PlayerId,
+                Type = description.Type,
+                GameItemId = description.GameItemId,
+                Step = description.Step,
+                Args = description.Args,
+            };
+        }
+
         internal static void CollectOwner(
             IDictionary<string, object> item,
             HashSet<string> seenPlayers,

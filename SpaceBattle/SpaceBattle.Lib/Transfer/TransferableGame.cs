@@ -95,11 +95,12 @@ namespace SpaceBattle.Lib
 
         public ICommand Turn { get; }
 
-        public TransferableGame? Successor { get; set; }
+        internal Action<ServerThread>? ForwardTransfer { get; private set; }
 
-        public GameProxy? ForwardProxy { get; set; }
-
-        public ICommandReceiver? ForwardProxyReceiver { get; set; }
+        internal void SetTransferred(Action<ServerThread> forwardTransfer)
+        {
+            ForwardTransfer = forwardTransfer;
+        }
 
         public void RedirectLocation(IGameCommandSending nextLocation)
         {

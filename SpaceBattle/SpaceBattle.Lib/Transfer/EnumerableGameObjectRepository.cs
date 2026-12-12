@@ -6,6 +6,8 @@ namespace SpaceBattle.Lib
 
         public IEnumerable<int> Ids => _items.Keys;
 
+        public bool Contains(int id) => _items.ContainsKey(id);
+
         public IDictionary<string, object> Get(int id)
         {
             return _items[id];

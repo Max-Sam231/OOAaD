@@ -67,7 +67,6 @@ namespace SpaceBattle.Test
 
                         router = Ioc.Resolve<IGameRouter>("Server.Router");
 
-                        var localCount = 0;
                         var expectedPerGame = warmupPerGame + messagesPerGame;
                         using var warmupGate = new CountdownEvent(gameCount);
                         for (var i = 0; i < gameCount; i++)
@@ -144,7 +143,6 @@ namespace SpaceBattle.Test
                         }
 
                         Assert.True(warmupGate.Wait(TimeSpan.FromSeconds(10)));
-                        _ = localCount;
                     })).Execute();
 
                 var batches = new CommandDescription[gameCount][];

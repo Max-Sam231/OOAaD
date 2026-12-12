@@ -23,16 +23,21 @@ namespace SpaceBattle.Lib
         {
             var hostScopeObj = Ioc.Resolve<object>("IoC.Scope.Current");
             var hostScope = (IDictionary<string, Func<object[], object>>)hostScopeObj;
-            var runtime = new ServerRuntimeState();
+            var runtime = new ServerRuntimeState(
+                static () => new GameReceiverRegistry(),
+                static thread => new SoftStopServerThreadCommand(thread.State));
             var fileStore = SnapshotFileStoreFactory.CreateAtomic();
             var transport = TransferTransportFactory.CreateDefault(TimeSpan.FromSeconds(10));
-            var defaultDelay = QuarantineDelayFactory.CreateTimer();
-            var defaultDuration = TimeSpan.FromMilliseconds(200);
 
             hostScope.TryAdd("Game.State.Reindex", ReturnNoop);
-            hostScope.TryAdd("Game.Transfer.Quarantine.Duration", _ => defaultDuration);
-            hostScope.TryAdd("Game.Transfer.Quarantine.Delay", _ => defaultDelay);
-            hostScope.TryAdd("Game.Transfer.Quarantine", ResolveQuarantineCommand);
+            if (!hostScope.ContainsKey("Server.Scope.Proxy"))
+            {
+                var defaultDelay = QuarantineDelayFactory.CreateTimer();
+                var defaultDuration = TimeSpan.FromMilliseconds(200);
+                hostScope.TryAdd("Game.Transfer.Quarantine.Duration", _ => defaultDuration);
+                hostScope.TryAdd("Game.Transfer.Quarantine.Delay", _ => defaultDelay);
+                hostScope.TryAdd("Game.Transfer.Quarantine", ResolveQuarantineCommand);
+            }
 
             Register("Server.Runtime.State", _ => runtime);
             Register("Game.Transfer.Transport", _ => transport);
@@ -69,19 +74,11 @@ namespace SpaceBattle.Lib
                 return created;
             });
 
-            Register("Game.Restore.Staged", args =>
-            {
-                var snapshot = GameSnapshotSerializer.Deserialize((string)args[0]);
-                var targetThread = (ServerThread)args[1];
-                var router = ResolveOptionalRouter(hostScope);
-                return CreateInternal(hostScope, runtime, router, targetThread, snapshot, restoring: true);
-            });
-
             Register("Game.Restore", args =>
             {
-                var restored = Ioc.Resolve<TransferableGame>("Game.Restore.Staged", args[0], args[1]);
                 var targetThread = (ServerThread)args[1];
                 var router = ResolveOptionalRouter(hostScope);
+                var restored = CreateStagedRestore(hostScope, runtime, router, (string)args[0], targetThread);
 
                 if (!targetThread.TryReceive(new DelegatingCommand(restored.ActivateOnTargetThread)))
                 {
@@ -107,9 +104,6 @@ namespace SpaceBattle.Lib
                 return new DelegatingCommand(() => game.Sending.Send(description));
             });
 
-            Register("Game.Transfer.Step", args =>
-                new TransferGameCommand((TransferableGame)args[0], (ServerThread)args[1]));
-
             Register("Game.Transfer", args =>
             {
                 var game = (TransferableGame)args[0];
@@ -117,7 +111,9 @@ namespace SpaceBattle.Lib
 
                 return new DelegatingCommand(() =>
                 {
-                    var origin = GameProxyFactory.ResolveActiveTransferOrigin(game);
+                    var origin = runtime.Games.TryGetValue(game.GameId, out var liveEntry)
+                        ? liveEntry.Game
+                        : game;
                     origin.Thread.Receive(new TransferGameCommand(origin, target));
                 });
             });
@@ -141,6 +137,24 @@ namespace SpaceBattle.Lib
                     Ioc.Resolve<IGameRouter>("Server.Router")));
         }
 
+        internal static TransferableGame CreateStagedRestore(
+            IDictionary<string, Func<object[], object>> hostScope,
+            ServerRuntimeState runtime,
+            IGameRouter? router,
+            string json,
+            ServerThread targetThread)
+        {
+            var snapshot = GameSnapshotSerializer.Deserialize(json);
+            return CreateInternal(hostScope, runtime, router, targetThread, snapshot, restoring: true);
+        }
+
+        internal static IGameRouter? ResolveOptionalRouter(IDictionary<string, Func<object[], object>> hostScope)
+        {
+            return hostScope.TryGetValue("Server.Router", out var routerFn)
+                ? (IGameRouter)routerFn(Array.Empty<object>())
+                : null;
+        }
+
         private static object ReturnNoop(object[] args) => NoopCommand;
 
         private static object ResolveQuarantineCommand(object[] args)
@@ -149,13 +163,6 @@ namespace SpaceBattle.Lib
             return args.Length == 1
                 ? new QuarantineCommand(delay, Ioc.Resolve<TimeSpan>("Game.Transfer.Quarantine.Duration"), (Action)args[0])
                 : new QuarantineCommand(delay, (TimeSpan)args[0], (Action)args[1]);
-        }
-
-        private static IGameRouter? ResolveOptionalRouter(IDictionary<string, Func<object[], object>> hostScope)
-        {
-            return hostScope.TryGetValue("Server.Router", out var routerFn)
-                ? (IGameRouter)routerFn(Array.Empty<object>())
-                : null;
         }
 
         private static TransferableGame CreateInternal(
@@ -307,17 +314,7 @@ namespace SpaceBattle.Lib
                             {
                                 var readRepo = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly");
                                 var idSource = (IGameObjectIdSource)readRepo;
-                                var exists = false;
-                                foreach (var existingId in idSource.Ids)
-                                {
-                                    if (existingId == descriptor.GameItemId)
-                                    {
-                                        exists = true;
-                                        break;
-                                    }
-                                }
-
-                                if (!exists)
+                                if (!idSource.Contains(descriptor.GameItemId))
                                 {
                                     activeActions.Unregister(descriptor.BridgeId);
                                     return;
@@ -342,7 +339,7 @@ namespace SpaceBattle.Lib
 
                             bridge.Inject(repeater);
                             activeActions.Register(descriptor, bridge);
-                            if (descriptor.PropertyKey.Length > 0 && ExistsInRawRepo(rawRepository, descriptor.GameItemId))
+                            if (descriptor.PropertyKey.Length > 0 && rawRepository.Contains(descriptor.GameItemId))
                             {
                                 rawRepository.Get(descriptor.GameItemId)[descriptor.PropertyKey] = bridge;
                             }
@@ -352,7 +349,7 @@ namespace SpaceBattle.Lib
 
                         for (var i = 0; i < snapshot.Commands.Count; i++)
                         {
-                            var normalized = EnsureId(snapshot.Commands[i]);
+                            var normalized = GameSnapshotBuilder.EnsureId(snapshot.Commands[i]);
                             journal.Add(normalized);
                             game.Receive(BuildJournaledCommand(normalized, journal));
                         }
@@ -363,11 +360,6 @@ namespace SpaceBattle.Lib
                 schedulingReceiver,
                 journal,
                 desc => BuildJournaledCommand(desc, journal));
-
-            var normalizedSending = new DelegatingGameCommandSending(desc =>
-            {
-                localSending.Send(EnsureId(desc));
-            });
 
             var hasInitialWork = snapshot.ActiveActions.Count > 0 || snapshot.Commands.Count > 0;
             TransferableGame transferable = null!;
@@ -384,17 +376,14 @@ namespace SpaceBattle.Lib
             };
 
             var externalSending = new DelegatingGameCommandSending(desc =>
-            {
-                var withId = EnsureId(desc);
-                thread.Receive(new DelegatingCommand(() => transferable.Location.Send(withId)));
-            });
+                thread.Receive(new DelegatingCommand(() => transferable.Location.Send(desc))));
 
             transferable = new TransferableGame(
                 snapshot.GameId,
                 gameScope,
                 thread,
                 externalSending,
-                normalizedSending,
+                localSending,
                 activateOnThread,
                 journal,
                 rawRepository,
@@ -413,38 +402,6 @@ namespace SpaceBattle.Lib
                 turn);
 
             return transferable;
-        }
-
-        private static bool ExistsInRawRepo(EnumerableGameObjectRepository repository, int id)
-        {
-            foreach (var existingId in repository.Ids)
-            {
-                if (existingId == id)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static CommandDescription EnsureId(CommandDescription description)
-        {
-            if (!string.IsNullOrEmpty(description.Id))
-            {
-                return description;
-            }
-
-            return new CommandDescription
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                GameId = description.GameId,
-                PlayerId = description.PlayerId,
-                Type = description.Type,
-                GameItemId = description.GameItemId,
-                Step = description.Step,
-                Args = description.Args,
-            };
         }
 
         private static ICommand BuildJournaledCommand(CommandDescription description, PendingCommandJournal journal)

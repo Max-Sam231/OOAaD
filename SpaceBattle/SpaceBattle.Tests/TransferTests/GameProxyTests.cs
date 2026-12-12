@@ -365,7 +365,7 @@ namespace SpaceBattle.Test
                 Thread.Sleep(5);
             }
 
-            threadB.Receive(Ioc.Resolve<ICommand>("Game.Transfer.Step", game1.Successor!, threadB));
+            Ioc.Resolve<ICommand>("Game.Transfer", game1, threadB).Execute();
             Ioc.Resolve<ICommand>("Game.Command.Send", game1, "Commands.Step1", 1).Execute();
             Assert.True(game1RelayDone.Wait(Timeout));
             Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 7, 8 }, log1.ToArray());

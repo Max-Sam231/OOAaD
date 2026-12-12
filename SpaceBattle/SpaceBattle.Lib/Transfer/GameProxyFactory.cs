@@ -42,8 +42,8 @@ namespace SpaceBattle.Lib
                 initialTarget,
                 () =>
                 {
-                    sourceThread.State.UnregisterActiveProxy();
                     onRetiredExtra();
+                    sourceThread.State.UnregisterActiveProxy();
                 });
             var scopedProxy = new InSeparateScopeCommand(executionScope, proxy);
             var turn = new GameQuantumCommand(scopedProxy, quantumState, sourceThread.Scheduler);
@@ -83,46 +83,20 @@ namespace SpaceBattle.Lib
             scheduleQuarantine(attemptWake);
         }
 
-        public static TransferableGame ResolveActiveTransferOrigin(TransferableGame game)
-        {
-            var current = game;
-            while (current.Successor != null && current.ForwardProxy!.IsRetired)
-            {
-                current = current.Successor;
-            }
-
-            return current;
-        }
-
         public static void ExecuteLocalTransfer(TransferableGame game, ServerThread target)
         {
-            if (game.Successor != null)
+            if (game.ForwardTransfer != null)
             {
-                var current = ResolveActiveTransferOrigin(game);
-                if (current.Successor != null)
-                {
-                    var nextStep = Ioc.Resolve<ICommand>("Game.Transfer.Step", current.Successor, target);
-                    current.ForwardProxyReceiver!.Receive(nextStep);
-                    return;
-                }
-
-                var stepCommand = Ioc.Resolve<ICommand>("Game.Transfer.Step", current, target);
-                var relayScope = Ioc.Resolve<object>("IoC.Scope.Current");
-                var relayHandle = Create(
-                    game.Thread,
-                    relayScope,
-                    1,
-                    current.Thread,
-                    _ => stepCommand,
-                    static () => { });
-                relayHandle.Proxy.MarkQuarantineElapsed();
-                relayHandle.Sending.Send(new CommandDescription());
+                game.ForwardTransfer(target);
                 return;
             }
 
             game.Detach();
 
+            var executionScope = Ioc.Resolve<object>("IoC.Scope.Current");
+            var hostScope = (IDictionary<string, Func<object[], object>>)executionScope;
             var runtime = Ioc.Resolve<ServerRuntimeState>("Server.Runtime.State");
+            var router = RegisterIoCDependencyTransferableGame.ResolveOptionalRouter(hostScope);
             var sourceIndex = runtime.EnsureThreadTracked(game.Thread);
             var sourceRegistry = runtime.GetRegistry(sourceIndex);
 
@@ -144,8 +118,7 @@ namespace SpaceBattle.Lib
             var json = GameSnapshotSerializer.Serialize(snapshot);
             game.Journal.Clear();
 
-            var successor = Ioc.Resolve<TransferableGame>("Game.Restore.Staged", json, target);
-            var executionScope = Ioc.Resolve<object>("IoC.Scope.Current");
+            var successor = RegisterIoCDependencyTransferableGame.CreateStagedRestore(hostScope, runtime, router, json, target);
             GameProxyHandle? proxyHandle = null;
             proxyHandle = Create(
                 game.Thread,
@@ -157,9 +130,7 @@ namespace SpaceBattle.Lib
 
             proxyHandle.Receiver.Receive(new DelegatingCommand(successor.ActivateOnTargetThread));
 
-            game.Successor = successor;
-            game.ForwardProxy = proxyHandle.Proxy;
-            game.ForwardProxyReceiver = proxyHandle.Receiver;
+            game.SetTransferred(nextTarget => proxyHandle.Receiver.Receive(new TransferGameCommand(successor, nextTarget)));
             game.RedirectLocation(proxyHandle.Sending);
             sourceRegistry.Set(game.GameId, proxyHandle.Sending);
 
@@ -185,11 +156,8 @@ namespace SpaceBattle.Lib
 
             var snapshotJson = "";
             IGameCommandSending originalLocation = null!;
-            GameProxyHandle proxyHandle = null!;
             Action<Action> scheduleQuarantine = null!;
             var bufferedDescriptions = new List<CommandDescription>();
-            var isBuffering = 1;
-            Action<CommandDescription> dispatchBuffered = null!;
 
             RunOnThreadAndWait(sourceThread, () =>
             {
@@ -223,24 +191,10 @@ namespace SpaceBattle.Lib
                     throw;
                 }
 
-                proxyHandle = Create(
-                    sourceThread,
-                    serverScope,
-                    game.CommandLimit,
-                    null,
-                    desc =>
-                    {
-                        if (Volatile.Read(ref isBuffering) != 0)
-                        {
-                            bufferedDescriptions.Add(desc);
-                        }
-
-                        return new DelegatingCommand(() => dispatchBuffered(desc));
-                    },
-                    () => sourceRegistry.RemoveIfSame(gameId, proxyHandle!.Sending));
-
-                game.RedirectLocation(proxyHandle.Sending);
-                sourceRegistry.Set(gameId, proxyHandle.Sending);
+                sourceThread.State.RegisterActiveProxy();
+                var bufferingSending = new DelegatingGameCommandSending(desc => bufferedDescriptions.Add(desc));
+                game.RedirectLocation(bufferingSending);
+                sourceRegistry.Set(gameId, bufferingSending);
             });
 
             TransferResponse response;
@@ -256,24 +210,32 @@ namespace SpaceBattle.Lib
             if (response.IsSuccess)
             {
                 var channelReceiver = AsyncChannelCommandReceiverFactory.Create(1024, serverScope);
-                runtime.RemoteChannels.Add(channelReceiver);
-                dispatchBuffered = desc => new ForwardRemoteMessageCommand(transport, targetBaseUrl, desc).Execute();
+                runtime.RemoteChannels.Enqueue(channelReceiver);
                 var remoteRoute = new ThreadGameEndpointRoute(
                     channelReceiver.TryReceive,
                     msg => new ForwardRemoteMessageCommand(transport, targetBaseUrl, msg));
 
                 RunOnThreadAndWait(sourceThread, () =>
                 {
-                    Volatile.Write(ref isBuffering, 0);
-                    bufferedDescriptions.Clear();
-                    while (proxyHandle.Proxy.TryDequeueBuffered(out var bufferedCommand))
+                    GameProxyHandle? proxyHandle = null;
+                    proxyHandle = Create(
+                        sourceThread,
+                        serverScope,
+                        game.CommandLimit,
+                        channelReceiver,
+                        desc => new ForwardRemoteMessageCommand(transport, targetBaseUrl, desc),
+                        () => sourceRegistry.RemoveIfSame(gameId, proxyHandle!.Sending));
+
+                    sourceThread.State.UnregisterActiveProxy();
+
+                    for (var i = 0; i < bufferedDescriptions.Count; i++)
                     {
-                        channelReceiver.Receive(bufferedCommand);
+                        proxyHandle.Sending.Send(bufferedDescriptions[i]);
                     }
 
-                    proxyHandle.Proxy.AttachTarget(channelReceiver);
+                    game.RedirectLocation(proxyHandle.Sending);
+                    sourceRegistry.Set(gameId, proxyHandle.Sending);
                     router.Register(gameId, remoteRoute);
-                    sourceThread.Scheduler.MakeReady(proxyHandle.Turn);
                     game.Journal.Clear();
                     runtime.Games.TryRemove(gameId, out _);
                     StartQuarantine(sourceThread, proxyHandle.Proxy, proxyHandle.Turn, scheduleQuarantine);
@@ -284,12 +246,6 @@ namespace SpaceBattle.Lib
 
             RunOnThreadAndWait(sourceThread, () =>
             {
-                Volatile.Write(ref isBuffering, 0);
-                while (proxyHandle.Proxy.TryDequeueBuffered(out _))
-                {
-                }
-
-                proxyHandle.Proxy.Retire();
                 game.RedirectLocation(originalLocation);
                 runtime.BindRegistryOnThread(game, entry.ThreadIndex);
 
@@ -300,6 +256,7 @@ namespace SpaceBattle.Lib
 
                 game.Reattach();
                 sourceThread.Scheduler.MakeReady(game.Turn);
+                sourceThread.State.UnregisterActiveProxy();
             });
 
             throw new RemoteMigrationFailedException(response.StatusCode, response.Error);

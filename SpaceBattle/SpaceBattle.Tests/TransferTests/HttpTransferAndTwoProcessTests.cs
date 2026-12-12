@@ -8,6 +8,7 @@ using App.Scopes;
 using NSubstitute;
 using SpaceBattle.Lib;
 using SpaceBattle.Server;
+using SpaceBattle.Server.Api;
 using Xunit;
 
 namespace SpaceBattle.Test
@@ -723,7 +724,7 @@ namespace SpaceBattle.Test
                     CommandLimit = 4,
                 }),
             });
-            var importFullResult = TransferHttpRequestBuilder.ExecuteMigrateImport(validImportPayload, boundedServerScope);
+            var importFullResult = MigrationEndpointBuilder.ExecuteMigrateImport(validImportPayload, boundedServerScope);
             Assert.Equal(503, importFullResult.StatusCode);
 
             using var txReady = new ManualResetEventSlim();

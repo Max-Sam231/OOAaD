@@ -163,6 +163,25 @@ namespace SpaceBattle.Test
         }
 
         [Fact]
+        public void Transfer_WhenGameIsNotInRuntimeGames_FallsBackToProvidedHandle()
+        {
+            var game = Ioc.Resolve<TransferableGame>("Game.Create.Transferable", _first, 2, "Standard");
+            var runtime = Ioc.Resolve<ServerRuntimeState>("Server.Runtime.State");
+            Assert.True(runtime.Games.TryRemove(game.GameId, out _));
+
+            Ioc.Resolve<ICommand>("Game.Transfer", game, _second).Execute();
+            Ioc.Resolve<ICommand>("Game.Command.Send", game, "Commands.Test.Log", 1).Execute();
+            _first.Start();
+            _second.Start();
+
+            WaitForEntries(1);
+            StopBoth();
+
+            Assert.Single(_log);
+            Assert.Contains("ship fuel=10", _log.First().Entry);
+        }
+
+        [Fact]
         public void Restore_FromInvalidSnapshot_ThrowsInvalidOperationException()
         {
             Assert.Throws<InvalidOperationException>(() => Ioc.Resolve<TransferableGame>("Game.Restore", "{", _first));

@@ -310,6 +310,7 @@ public interface ITransactionParticipant
 | `Create` | `Transfer/ISnapshotFileStore.cs` | `WriteAtomic(filePath, content)`, `ReadAll(filePath)`. |
 | `Create` | `Transfer/SnapshotFileStoreFactory.cs` | *(Infra `Factory`)* `AtomicSnapshotFileStore` (`.tmp` + `File.Move(..., overwrite: true)`). |
 | `Create` | `Transfer/ServerSnapshot.cs` | Plain `class` DTO: `ServerSnapshot`, `ServerGameSnapshotEntry`. |
+| `Create` | `Transfer/ServerRuntimeState.cs` | Реестр потоков, таблиц получателей, активных игр, удалённых каналов и допустимых версий правил сервера (`INV-1`: без прямого `new` зависимостей). |
 | `Create` | `Transfer/ServerSnapshotBuilder.cs` | *(Infra `Builder`)* Собирает `ServerSnapshot` из quiesced потоков и игр. |
 | `Create` | `Transfer/ServerSnapshotSerializer.cs` | Валидация `ServerSnapshot` (0 `new JsonSerializerOptions`). |
 | `Create` | `Transfer/CaptureServerSnapshotCommand.cs` | `ICommand`: пауза `"Server.Ingress.Paused"` → ожидание `ActiveProxies == 0` → `Quiesce` + `Join` → запись JSON. |
@@ -331,7 +332,10 @@ public interface ITransactionParticipant
 #### 1.4. `SpaceBattle/SpaceBattle.Server/`
 | Действие | Файл | Контракт / Изменения |
 | :-: | :--- | :--- |
-| `Modify` | `SpaceBattle.Server/ServerBootstrap.cs` | Добавляет 3 прямых маршрута миграции (`POST /migrate/start`, `POST /migrate/import`, `POST /migrate/forward`) и подключает `CaptureServerSnapshotCommand` в `POST /admin/shutdown?snapshotPath=...` (0 `switch`, 0 `IoC.Scope.Current` после `await`). |
+| `Modify` | `SpaceBattle.Server/ServerBootstrap.cs` | Останавливает рабочие потоки и освобождает удалённые каналы `ServerRuntime` в `finally`. |
+| `Modify` | `SpaceBattle.Server/ServerRegisterController.cs` | Регистрирует `RegisterIoCDependencyTransferableGame`, карантин `2*T`, `Game.Transfer.Remote` и `CaptureServerSnapshotCommand` в `"Server.Admin.Shutdown"` (в соответствии с `D-023`). |
+| `Create` | `SpaceBattle.Server/Api/Controllers/MigrationController.cs` | MVC-контроллер маршрутов `POST /migrate/start`, `POST /migrate/import`, `POST /migrate/forward` (0 `switch`, 0 `IoC.Scope.Current` после `await`). |
+| `Create` | `SpaceBattle.Server/Api/MigrationEndpointBuilder.cs` | *(Infra `Builder`)* Десериализация, валидация HTTP-запросов миграции (`ExecuteMigrateStart`, `ExecuteMigrateImport`, `ExecuteMigrateForward`) и отображение статусов ответа. |
 
 ### 2. План xUnit-тестов для 100.00% Line & Branch Coverage (`INV-8`)
 

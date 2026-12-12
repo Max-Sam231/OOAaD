@@ -82,7 +82,7 @@ namespace SpaceBattle.Lib
                 return;
             }
 
-            if (!ContainsId(id))
+            if (!Contains(id))
             {
                 throw new KeyNotFoundException();
             }
@@ -133,7 +133,7 @@ namespace SpaceBattle.Lib
             _frames.RemoveAt(_frames.Count - 1);
         }
 
-        private bool ContainsId(int id)
+        public bool Contains(int id)
         {
             for (var i = _frames.Count - 1; i >= 0; i--)
             {
@@ -143,15 +143,7 @@ namespace SpaceBattle.Lib
                 }
             }
 
-            foreach (var existingId in _inner.Ids)
-            {
-                if (existingId == id)
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return _inner.Contains(id);
         }
     }
 }
