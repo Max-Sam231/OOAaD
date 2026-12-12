@@ -4,6 +4,8 @@ using App.Scopes;
 using NSubstitute;
 using SpaceBattle.Lib;
 using Xunit;
+using SpaceBattle.Server.Api;
+using SpaceBattle.Server.Transfer;
 
 namespace SpaceBattle.Test
 {

@@ -9,6 +9,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using SpaceBattle.Lib;
 using SpaceBattle.Server;
+using SpaceBattle.Server.Api;
+using SpaceBattle.Server.Transfer;
 
 namespace SpaceBattle.Test
 {
