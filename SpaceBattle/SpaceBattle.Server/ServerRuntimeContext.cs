@@ -1,0 +1,51 @@
+using SpaceBattle.Lib;
+
+namespace SpaceBattle.Server
+{
+    public sealed class ServerRuntimeContext
+    {
+        public ServerRuntimeContext(
+            IGameRouter router,
+            Func<bool> isIngressPaused,
+            IGameConnectionRegistry connections,
+            ICommandMessageDecoding decoder,
+            ServerOptions options,
+            ServerRuntimeState runtime,
+            object serverScope,
+            Action<string> executeHotReload,
+            Action<string?> executeShutdown,
+            Action<string, string> executeMigrateStart)
+        {
+            Router = router;
+            IsIngressPaused = isIngressPaused;
+            Connections = connections;
+            Decoder = decoder;
+            Options = options;
+            Runtime = runtime;
+            ServerScope = serverScope;
+            ExecuteHotReload = executeHotReload;
+            ExecuteShutdown = executeShutdown;
+            ExecuteMigrateStart = executeMigrateStart;
+        }
+
+        public IGameRouter Router { get; }
+
+        public Func<bool> IsIngressPaused { get; }
+
+        public IGameConnectionRegistry Connections { get; }
+
+        public ICommandMessageDecoding Decoder { get; }
+
+        public ServerOptions Options { get; }
+
+        public ServerRuntimeState Runtime { get; }
+
+        public object ServerScope { get; }
+
+        public Action<string> ExecuteHotReload { get; }
+
+        public Action<string?> ExecuteShutdown { get; }
+
+        public Action<string, string> ExecuteMigrateStart { get; }
+    }
+}

@@ -220,3 +220,32 @@
   2. **Option B (Rejected):** Replace `game-rules.json` with a standalone text parser inside `GameRulesParserBuilder` (breaks typed `SnapshotValueCodecs` entity definitions, `collisions`, `victory_target`, and `GameSnapshot` JSON transport).
 * **Decision:** Adopt **Option A**.
 * **Consequences & Invariants:** Satisfies `INV-1`, `INV-2` (zero `switch`), `INV-3`, `INV-4`, `INV-8` (100% line/branch coverage), and `INV-9`. Adds 1 translator file (`GameRulesTextBuilder.cs`) + 1 test file (`GameRulesTextBuilderTests.cs`) to `docs/designs/02-rules-and-scope-hot-reload.md` without modifying `GameRulesParserBuilder` or `GameRulesConfig`.
+
+---
+
+## D-023 — Layered `SpaceBattle.Server` Architecture (`Api/`, `ApiRouter`, `ServerRegisterController`) (2026-12-12)
+* **Status:** Accepted (`Refines D-013, D-014, D-017`)
+* **Context / Task Prompt:** After Specs `03` and `04`, `SpaceBattle.Server/ServerBootstrap.cs` grew to 312 lines combining three distinct responsibilities in a single method: (1) IoC/scope/worker/plugin composition root registration, (2) Kestrel HTTP/WebSocket route mapping and endpoint handlers (`/health`, `/ws`, `/admin/*`, `/migrate/*`), and (3) `WebApplication` host lifecycle management. Separating these layers improves readability, testability, and Open-Closed extensibility (`INV-3`) without introducing ASP.NET MVC overhead or breaking `ooand-lint-gate.py` / 100% Coverlet coverage (`INV-8`).
+* **Options Considered:**
+  1. **Option A (Chosen):** Layered Minimal API architecture inside `SpaceBattle.Server/`:
+     * **`ServerRegisterController` + `ServerRuntimeContext`:** Dedicated composition root controller (`Register*` infra marker) that initializes `InitCommand`, L2A `serverScope`, L2B `GameBaseScope` initializer, worker threads, admin commands, startup `--plugins-dir` loading, and builds `ServerRuntimeContext` (plain `sealed class`, not `record` per `D-017`) plus `ApiRouter` with all endpoint mappings.
+     * **`Api/` folder with `ApiRouter` and `IServerEndpointMapping` (`-ing`, `INV-5`):** `ApiRouter` iterates registered `IServerEndpointMapping` instances (`HealthEndpointMapping`, `WebSocketEndpointMapping`, `AdminEndpointMapping` via `MapGroup("/admin")`, `MigrationEndpointMapping` via `MapGroup("/migrate")`), supported by infra helpers `WebSocketSessionFactory` (`Factory` marker) and `HttpJsonRequestBuilder` (`Builder` marker) so endpoint mapping classes remain `new`-free (`INV-1`).
+     * **Thin `ServerBootstrap`:** Keeps existing public `RunAsync` signatures intact for zero breaking changes and handles only Kestrel host startup, `UseWebSockets()`, `ApiRouter.MapRoutes(app)`, shutdown wait, and `finally` resource cleanup.
+  2. **Option B (Rejected):** Classic ASP.NET Core MVC (`ControllerBase`, `[ApiController]`, `AddControllers()` / `MapControllers()`) — adds MVC pipeline overhead, complicates `IoC` bridging for `/ws`, and introduces extra untestable framework glue under `INV-8`.
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** Satisfies `INV-1`, `INV-2`, `INV-3` (new endpoint groups are added as new `IServerEndpointMapping` classes without modifying `ApiRouter` or `ServerBootstrap`), `INV-5` (`IServerEndpointMapping`), `INV-7`, `INV-8` (100% line/branch coverage, zero comments), and `INV-9`. Updates `docs/designs/03-server-endpoint-routing-and-step.md`.
+
+---
+
+## D-024 — ASP.NET Core MVC Controllers & Attribute Routing in `SpaceBattle.Server/Api/` (2026-12-12)
+* **Status:** Accepted (`Supersedes: D-023`)
+* **Context / Task Prompt:** User explicitly requested standard ASP.NET Core MVC architecture in `SpaceBattle.Server/Api/` with explicit `[ApiController]` / `ControllerBase` controllers and attribute-based routes (`[Route]`, `[HttpGet]`, `[HttpPost]`) instead of Minimal API `*EndpointMapping` wrappers.
+* **Options Considered:**
+  1. **Option A (Chosen):** Classic ASP.NET Core MVC layered architecture in `SpaceBattle.Server/`:
+     * **`ServerRegisterController` + `ServerRuntimeContext`:** Composition Root (`Register*` infra marker) initializing `InitCommand`, L2A `serverScope`, L2B `GameBaseScope_vN` initializer, worker threads, admin commands, `--plugins-dir` hot-reload, and producing `ServerRuntimeContext` + `WebSocketSessionFactory`.
+     * **`Api/ApiRouter.cs`:** Registers `ServerRuntimeContext`, `WebSocketSessionFactory`, and `services.AddControllers().AddApplicationPart(typeof(ApiRouter).Assembly)` in `ConfigureServices`, and calls `app.UseWebSockets()` + `app.MapControllers()` in `MapRoutes`.
+     * **`Api/Controllers/`:** Explicit `ControllerBase` controllers with `[ApiController]` and attribute routing (`HealthController` at `/health`, `WebSocketController` at `/ws`, `AdminController` at `/admin/{shutdown,hot-reload}`, `MigrationController` at `/migrate/{start,import,forward}`), keeping all controllers `new`-free (`INV-1`) by delegating session/JSON creation to `Api/WebSocketSessionFactory.cs` and `Api/HttpJsonRequestBuilder.cs`.
+     * **Thin `ServerBootstrap`:** Orchestrates Kestrel `WebApplication` lifecycle only.
+  2. **Option B (Superseded):** Minimal API `IServerEndpointMapping` (`D-023`).
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** Satisfies `INV-1`, `INV-2`, `INV-3` (new endpoints are added as new MVC controllers without editing `ApiRouter` or `ServerBootstrap`), `INV-7`, `INV-8` (100% line/branch coverage, zero comments), and `INV-9`. Supersedes `D-023` and updates `docs/designs/03-server-endpoint-routing-and-step.md`.
