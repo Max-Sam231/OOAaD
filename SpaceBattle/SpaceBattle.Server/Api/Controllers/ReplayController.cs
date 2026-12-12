@@ -14,6 +14,10 @@ namespace SpaceBattle.Server.Api.Controllers
             _context = context;
         }
 
+        [HttpGet("viewer")]
+        public IActionResult Viewer() =>
+            Content(ReplayEndpointBuilder.ReadViewerHtml(), "text/html; charset=utf-8");
+
         [HttpGet("{gameId}")]
         public IActionResult Get(string gameId)
         {
@@ -21,6 +25,19 @@ namespace SpaceBattle.Server.Api.Controllers
             Response.StatusCode = result.StatusCode;
             return Content(result.Body, "application/json");
         }
+
+        [HttpPost("demo")]
+        public IActionResult Demo()
+        {
+            var result = ReplayEndpointBuilder.ExecuteDemo(_context.ServerScope);
+            Response.StatusCode = result.StatusCode;
+            return Content(result.Body, "application/json");
+        }
+
+        [HttpPost("frames")]
+        public Task<IActionResult> Frames() =>
+            HandleJsonPostAsync(
+                body => ReplayEndpointBuilder.ExecuteFrames(body, _context.ServerScope));
 
         [HttpPost("seek")]
         public Task<IActionResult> Seek() =>

@@ -40,4 +40,22 @@ namespace SpaceBattle.Lib
         [JsonPropertyName("rules_config_override")]
         public string? RulesConfigOverride { get; init; }
     }
+
+    public sealed class ReplayFrame
+    {
+        [JsonPropertyName("step")]
+        public long Step { get; init; }
+
+        [JsonPropertyName("command")]
+        public CommandDescription? Command { get; init; }
+
+        [JsonPropertyName("snapshot")]
+        public GameSnapshot Snapshot { get; init; } = null!;
+    }
+
+    public sealed class ReplayFramesResponse
+    {
+        [JsonPropertyName("frames")]
+        public List<ReplayFrame> Frames { get; init; } = new List<ReplayFrame>();
+    }
 }

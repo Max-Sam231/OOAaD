@@ -250,3 +250,15 @@
   3. **Option C (Rejected):** Edit `InterpretMessageCommand` or `Game` directly to log commands (violates `INV-3` Open-Closed Principle).
 * **Decision:** Adopt **Option A**.
 * **Consequences & Invariants:** Satisfies `INV-1`, `INV-2` (0 `switch`), `INV-3` (pure `git A` extension), `INV-5` (`IMatchReplayRecording`), `INV-7` (`depth == 4`, thread-safe export), `INV-8` (100% line/branch coverage, 0 comments, 0 `record`), and `INV-9`. Affects `docs/designs/06-match-replay-and-time-travel.md`.
+
+---
+
+## D-025 — Interactive Match Replay Viewer (`POST /replay/frames`, `POST /replay/demo`, HTML5 Canvas `GET /replay/viewer`) (2026-12-12)
+* **Status:** Accepted (`Extends D-024`)
+* **Context / Task Prompt:** `D-024` provides single-step `POST /replay/seek` and `POST /replay/branch`, but watching an entire recorded match interactively (play/pause, timeline scrubbing, speed control, smooth 60 FPS ship animation, command log, and live "What-If" rule comparison) requires full frame-by-frame timeline generation in one deterministic pass plus a zero-dependency browser viewer.
+* **Options Considered:**
+  1. **Option A (Chosen):** Add `ReplayFrame` + `ReplayFramesResponse` DTOs and `MatchReplayBuilder.ReplayToFrames` (`"Replay.Frames"` in L2A, sharing the exact isolated L4 `GameScope` runner with `ReplayToSnapshot`) producing all `step 0..N` snapshots in one deterministic pass; expose `POST /replay/frames`, `POST /replay/demo` (generates a ready-to-watch multi-ship demo match with moves, rotations, and 2PC-safe recording), and `GET /replay/viewer` serving a self-contained HTML5 Canvas SPA (`Assets/replay-viewer.html` copied next to the server assembly — zero npm/build tooling, zero impact on C# 100%/100% Coverlet coverage).
+  2. **Option B (Rejected):** Add a React/TypeScript frontend build pipeline (violates simplicity/YAGNI and complicates CI).
+  3. **Option C (Rejected):** Call `POST /replay/seek` repeatedly from the browser for every step (O(N²) replay work and jerky scrubbing).
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** Satisfies `INV-1..INV-9` (0 `switch`, 0 `record`, 0 comments, 0 edits to core commands or `ApiRouter`, 100%/100% line & branch Coverlet). Updates `docs/designs/06-match-replay-and-time-travel.md`.

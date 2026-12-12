@@ -1,7 +1,7 @@
 # Спецификация `06`: Детерминированный Match Replay, Time-Travel Seek и «What-If» ветвление правил
 
 * **Статус:** Zero-Decision Delta Spec (поверх Spec `01`–`04`)
-* **Связанные решения (`docs/DECISIONS.md`):** `D-011`, `D-014`, `D-015`, `D-017`, `D-023`, `D-024`
+* **Связанные решения (`docs/DECISIONS.md`):** `D-011`, `D-014`, `D-015`, `D-017`, `D-023`, `D-024`, `D-025`
 * **Зависимости:** `GameSnapshot` v2 (`Spec 04`), `ITransactionParticipant` (`Spec 04`), `Game.Rules.{Parse,Apply}` & 4-уровневые скоупы (`Spec 02`), `InterpretMessageCommand` & MVC `ApiRouter` (`Spec 03`).
 * **Инварианты:** `INV-1..INV-9` (0 `switch`, 0 `record`, 0 комментариев, 0 правок в существующих доменных командах, `100.00%` line & branch Coverlet).
 
@@ -56,6 +56,13 @@
 | `"Replay.Start"` | `(TransferableGame game)` | `ICommand` | Снимает `InitialSnapshot`, подключает `TransactionalReplayRecorder` в `game.Scope` и регистрирует в `"Server.Replays"` |
 | `"Replay.Seek"` | `(MatchReplay replay[, long? toStep, string? rulesConfigOverride])` | `GameSnapshot` | Детерминированный прогон реплея в изолированном L4 `GameScope` до `toStep` |
 | `"Replay.Branch"` | `(MatchReplay replay, string newGameId[, long? toStep, string? rulesConfigOverride])` | `TransferableGame` | Создаёт новую живую игру из состояния на шаге `toStep` (с опциональными новыми правилами) |
+| `"Replay.Frames"` | `(MatchReplay replay[, long? toStep, string? rulesConfigOverride])` | `ReplayFramesResponse` | За один детерминированный прогон возвращает раскадровку всех шагов `0..toStep` (`ReplayFrame[]`) для визуального плеера |
+| `"Replay.Demo"` | `()` | `MatchReplay` | Собирает детерминированный 3-корабельный 16-шаговый демо-реплей (`"demo-match"`, `Macro.Move`/`Rotate`/`TurnAndBurn`) и регистрирует его в `"Server.Replays"` |
+
+### 2.3. Интерактивный плеер (`D-025`)
+* `POST /replay/frames` — тело `ReplaySeekRequest` → `ReplayFramesResponse` (`frames: [{ step, command, snapshot }]`), `200` / `400`.
+* `POST /replay/demo` — вызывает `"Replay.Demo"`, собирая детерминированный 3-корабельный 16-шаговый демо-матч (`demo-match`, 2 фракции `alpha`/`nova`, действия `Macro.Move`, `Macro.Rotate`, `Macro.TurnAndBurn`), регистрирует его в `"Server.Replays"` и возвращает `MatchReplay` JSON (`200`).
+* `GET /replay/viewer` — отдаёт встроенный самодостаточный HTML5 Canvas плеер (`SpaceBattle.Server/Assets/replay-viewer.html`): 60 FPS интерполяция `Position`/`Angle`, хвосты траекторий, Play/Pause/Step/Speed (`0.5x..4x`), таймлайн-ползунок, лента команд, загрузка по `gameId` / `.replay.json` / 1-клик Demo, и интерактивный режим **What-If** (`POST /replay/frames` с `rules_config_override` + `POST /replay/branch`).
 
 ---
 
@@ -66,16 +73,18 @@
 | `Create` | `SpaceBattle.Lib/Replay/IMatchReplayRecording.cs` | `-ing` интерфейс записи матча (`InitialSnapshot`, `RecordedCommands`, `Record`, `BuildReplay`) |
 | `Create` | `SpaceBattle.Lib/Replay/IMatchReplayRegistry.cs` | Интерфейс потокобезопасного реестра реплеев (`Register`, `TryGet`, `Unregister`) |
 | `Create` | `SpaceBattle.Lib/Replay/MatchReplayRegistry.cs` | Реализация `IMatchReplayRegistry` на `ConcurrentDictionary` |
-| `Create` | `SpaceBattle.Lib/Replay/MatchReplayDtos.cs` | Plain `sealed class` DTO: `MatchReplay`, `ReplaySeekRequest`, `ReplayBranchRequest` |
-| `Create` | `SpaceBattle.Lib/Replay/MatchReplaySerializer.cs` | Сериализация и валидация `MatchReplay` через `SnapshotSerializerOptionsBuilder.Default` |
+| `Create` | `SpaceBattle.Lib/Replay/MatchReplayDtos.cs` | Plain `sealed class` DTO: `MatchReplay`, `ReplaySeekRequest`, `ReplayBranchRequest`, `ReplayFrame`, `ReplayFramesResponse` |
+| `Create` | `SpaceBattle.Lib/Replay/MatchReplaySerializer.cs` | Сериализация и валидация `MatchReplay` и `ReplayFramesResponse` через `SnapshotSerializerOptionsBuilder.Default` |
 | `Create` | `SpaceBattle.Lib/Replay/TransactionalReplayRecorder.cs` | `IMatchReplayRecording, ITransactionParticipant`: 2PC-фреймы + `lock` для безопасного чтения из HTTP |
 | `Create` | `SpaceBattle.Lib/Replay/RecordMessageCommand.cs` | OCP-декоратор `ICommand`: исполняет `_inner` и записывает `CommandDescription` в `_recorder` |
-| `Create` | `SpaceBattle.Lib/Replay/MatchReplayBuilder.cs` | *(Infra `Builder`)* `Build`, `AttachToGame`, `ReplayToSnapshot` (L4 `GameScope`), `BranchToLiveGame` |
-| `Create` | `SpaceBattle.Lib/Replay/RegisterIoCDependencyReplay.cs` | *(Infra `Register`)* Регистрирует `"Server.Replays"`, `"Replay.Start"`, `"Replay.Seek"`, `"Replay.Branch"` |
-| `Create` | `SpaceBattle.Server/Api/ReplayEndpointBuilder.cs` | *(Infra `Builder`)* HTTP-обработчики `ExecuteGetReplay`, `ExecuteSeek`, `ExecuteBranch` |
-| `Create` | `SpaceBattle.Server/Api/Controllers/ReplayController.cs` | MVC-контроллер `GET /replay/{gameId}`, `POST /replay/seek`, `POST /replay/branch` |
+| `Create` | `SpaceBattle.Lib/Replay/MatchReplayBuilder.cs` | *(Infra `Builder`)* `Build`, `AttachToGame`, `ReplayToSnapshot`, `ReplayToFrames` (L4 `GameScope`), `CreateDemoReplay`, `BranchToLiveGame` |
+| `Create` | `SpaceBattle.Lib/Replay/RegisterIoCDependencyReplay.cs` | *(Infra `Register`)* Регистрирует `"Server.Replays"`, `"Replay.Start"`, `"Replay.Seek"`, `"Replay.Branch"`, `"Replay.Frames"`, `"Replay.Demo"` |
+| `Create` | `SpaceBattle.Server/Api/ReplayEndpointBuilder.cs` | *(Infra `Builder`)* HTTP-обработчики `ReadViewerHtml`, `ExecuteDemo`, `ExecuteFrames`, `ExecuteGetReplay`, `ExecuteSeek`, `ExecuteBranch` |
+| `Create` | `SpaceBattle.Server/Api/Controllers/ReplayController.cs` | MVC-контроллер `GET /replay/viewer`, `GET /replay/{gameId}`, `POST /replay/{demo,frames,seek,branch}` |
+| `Create` | `SpaceBattle.Server/Assets/replay-viewer.html` | Самодостаточный HTML5 Canvas плеер реплеев (60 FPS, таймлайн, What-If, Demo) |
+| `Modify` | `SpaceBattle.Server/SpaceBattle.Server.csproj` | Копирование `Assets/replay-viewer.html` в выходной каталог сборки |
 | `Modify` | `SpaceBattle.Server/ServerRegisterController.cs` | Добавляет 1 строку `new RegisterIoCDependencyReplay().Execute();` в L2A `serverScope` |
-| `Modify` | `SpaceBattle.Tests/ServerTests/ApiRouterTests.cs` | Проверяет 10 маршрутов MVC (включая `/replay/{gameId}`, `/replay/seek`, `/replay/branch`) |
+| `Modify` | `SpaceBattle.Tests/ServerTests/ApiRouterTests.cs` | Проверяет 13 маршрутов MVC (включая `/replay/viewer`, `/replay/{gameId}`, `/replay/{demo,frames,seek,branch}`) |
 | `Create` | `SpaceBattle.Tests/ReplayTests/MatchReplayTests.cs` | Полный набор xUnit-тестов на 100.00% line & branch coverage |
 
 ---

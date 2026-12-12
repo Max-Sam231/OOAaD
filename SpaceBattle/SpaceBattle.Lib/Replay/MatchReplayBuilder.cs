@@ -5,6 +5,17 @@ namespace SpaceBattle.Lib
 {
     public static class MatchReplayBuilder
     {
+        private const string DemoRulesJson =
+            "{\"version\":\"1.0.0\",\"entities\":[" +
+            "{\"id\":1,\"properties\":{\"OwnerId\":{\"type\":\"System.String\",\"value\":\"alpha\"},\"Position\":{\"type\":\"SpaceBattle.Lib.Vector\",\"value\":[-14,-4]},\"Angle\":{\"type\":\"SpaceBattle.Lib.Angle\",\"value\":[0,8]},\"Speed\":{\"type\":\"System.Int32\",\"value\":4},\"AngularVelocity\":{\"type\":\"SpaceBattle.Lib.Angle\",\"value\":[1,8]}}}," +
+            "{\"id\":2,\"properties\":{\"OwnerId\":{\"type\":\"System.String\",\"value\":\"nova\"},\"Position\":{\"type\":\"SpaceBattle.Lib.Vector\",\"value\":[14,4]},\"Angle\":{\"type\":\"SpaceBattle.Lib.Angle\",\"value\":[4,8]},\"Speed\":{\"type\":\"System.Int32\",\"value\":4},\"AngularVelocity\":{\"type\":\"SpaceBattle.Lib.Angle\",\"value\":[1,8]}}}," +
+            "{\"id\":3,\"properties\":{\"OwnerId\":{\"type\":\"System.String\",\"value\":\"alpha\"},\"Position\":{\"type\":\"SpaceBattle.Lib.Vector\",\"value\":[-12,8]},\"Angle\":{\"type\":\"SpaceBattle.Lib.Angle\",\"value\":[7,8]},\"Speed\":{\"type\":\"System.Int32\",\"value\":3},\"AngularVelocity\":{\"type\":\"SpaceBattle.Lib.Angle\",\"value\":[1,8]}}}" +
+            "],\"actions\":{" +
+            "\"Move\":{\"steps\":[\"Commands.Move\"],\"order\":[]}," +
+            "\"Rotate\":{\"steps\":[\"Commands.Rotate\"],\"order\":[]}," +
+            "\"TurnAndBurn\":{\"steps\":[\"Commands.Rotate\",\"Commands.Move\"],\"order\":[\"Commands.Rotate before Commands.Move\"]}" +
+            "}}";
+
         private static readonly ICommand NoopCommand = new DelegatingCommand(static () => { });
 
         public static MatchReplay Build(
@@ -72,6 +83,16 @@ namespace SpaceBattle.Lib
             string? rulesConfigOverride,
             object proxyScope)
         {
+            var response = ReplayToFrames(replay, toStep, rulesConfigOverride, proxyScope);
+            return response.Frames[^1].Snapshot;
+        }
+
+        public static ReplayFramesResponse ReplayToFrames(
+            MatchReplay replay,
+            long? toStep,
+            string? rulesConfigOverride,
+            object proxyScope)
+        {
             ArgumentNullException.ThrowIfNull(replay);
             ArgumentNullException.ThrowIfNull(proxyScope);
 
@@ -85,7 +106,7 @@ namespace SpaceBattle.Lib
             var noopReceiver = new DelegatingCommandReceiver(static _ => { });
             var quantum = new GameQuantumState(initial.CommandLimit);
             var replayScope = Ioc.Resolve<object>("IoC.Scope.Create", proxyScope);
-            GameSnapshot result = null!;
+            var frames = new List<ReplayFrame>();
 
             new InSeparateScopeCommand(
                 replayScope,
@@ -138,6 +159,22 @@ namespace SpaceBattle.Lib
 
                     Ioc.Resolve<ICommand>("Game.State.Reindex", nextEntityId).Execute();
 
+                    frames.Add(new ReplayFrame
+                    {
+                        Step = stepState.CurrentStep,
+                        Command = null,
+                        Snapshot = BuildFrameSnapshot(
+                            initial,
+                            rawRepository,
+                            codecs,
+                            effectiveRulesVersion,
+                            effectiveRulesConfig,
+                            stepState.CurrentStep,
+                            seenPlayers,
+                            players,
+                            ref nextEntityId),
+                    });
+
                     for (var i = 0; i < replay.Commands.Count; i++)
                     {
                         if (toStep.HasValue && stepState.CurrentStep >= toStep.Value)
@@ -145,38 +182,115 @@ namespace SpaceBattle.Lib
                             break;
                         }
 
-                        Ioc.Resolve<ICommand>("Commands.InterpretMessage", replay.Commands[i]).Execute();
+                        var command = replay.Commands[i];
+                        Ioc.Resolve<ICommand>("Commands.InterpretMessage", command).Execute();
+                        frames.Add(new ReplayFrame
+                        {
+                            Step = stepState.CurrentStep,
+                            Command = command,
+                            Snapshot = BuildFrameSnapshot(
+                                initial,
+                                rawRepository,
+                                codecs,
+                                effectiveRulesVersion,
+                                effectiveRulesConfig,
+                                stepState.CurrentStep,
+                                seenPlayers,
+                                players,
+                                ref nextEntityId),
+                        });
                     }
-
-                    var items = new Dictionary<int, Dictionary<string, Dictionary<string, JsonElement>>>();
-                    foreach (var currentId in rawRepository.Ids)
-                    {
-                        var item = rawRepository.Get(currentId);
-                        items[currentId] = WriteItem(item, codecs);
-                        nextEntityId = Math.Max(nextEntityId, currentId + 1);
-                        GameSnapshotBuilder.CollectOwner(item, seenPlayers, players);
-                    }
-
-                    result = new GameSnapshot
-                    {
-                        SchemaVersion = 2,
-                        GameId = initial.GameId,
-                        RulesVersion = effectiveRulesVersion,
-                        Rules = initial.Rules,
-                        RulesConfig = effectiveRulesConfig,
-                        CurrentStep = stepState.CurrentStep,
-                        NextEntityId = nextEntityId,
-                        CommandLimit = initial.CommandLimit,
-                        Players = players,
-                        IsGameOver = initial.IsGameOver,
-                        WinnerPlayerId = initial.WinnerPlayerId,
-                        Items = items,
-                        ActiveActions = new List<ActiveActionDescriptor>(initial.ActiveActions),
-                        Commands = new List<CommandDescription>(),
-                    };
                 })).Execute();
 
-            return result;
+            return new ReplayFramesResponse { Frames = frames };
+        }
+
+        public static MatchReplay CreateDemoReplay(object proxyScope, IMatchReplayRegistry registry)
+        {
+            ArgumentNullException.ThrowIfNull(proxyScope);
+            ArgumentNullException.ThrowIfNull(registry);
+
+            var rawRepository = new EnumerableGameObjectRepository();
+            var noopReceiver = new DelegatingCommandReceiver(static _ => { });
+            var quantum = new GameQuantumState(8);
+            var demoScope = Ioc.Resolve<object>("IoC.Scope.Create", proxyScope);
+            GameSnapshot initialSnapshot = null!;
+
+            new InSeparateScopeCommand(
+                demoScope,
+                new DelegatingCommand(() =>
+                {
+                    var codecs = Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs");
+                    new RegisterIoCDependencyGameQuantum(quantum).Execute();
+                    new RegisterIoCDependencyTransactions(rawRepository, noopReceiver).Execute();
+                    new RegisterIoCDependencyGameStep().Execute();
+
+                    var parsed = Ioc.Resolve<GameRulesConfig>("Game.Rules.Parse", DemoRulesJson);
+                    Ioc.Resolve<ICommand>("Game.Rules.Apply", parsed).Execute();
+
+                    var seenPlayers = new HashSet<string>(StringComparer.Ordinal);
+                    var players = new List<string>();
+                    var nextEntityId = 1;
+                    var seedSnapshot = new GameSnapshot
+                    {
+                        SchemaVersion = 2,
+                        GameId = "demo-match",
+                        RulesVersion = parsed.Version,
+                        Rules = "demo",
+                        RulesConfig = DemoRulesJson,
+                        CurrentStep = 0,
+                        NextEntityId = 4,
+                        CommandLimit = 8,
+                    };
+
+                    initialSnapshot = BuildFrameSnapshot(
+                        seedSnapshot,
+                        rawRepository,
+                        codecs,
+                        parsed.Version,
+                        DemoRulesJson,
+                        0,
+                        seenPlayers,
+                        players,
+                        ref nextEntityId);
+                })).Execute();
+
+            var recorder = new TransactionalReplayRecorder(initialSnapshot);
+            var script = new (string Player, string Type, int ItemId)[]
+            {
+                ("alpha", "Macro.Move", 1),
+                ("nova", "Macro.Move", 2),
+                ("alpha", "Macro.Move", 3),
+                ("alpha", "Macro.TurnAndBurn", 1),
+                ("nova", "Macro.TurnAndBurn", 2),
+                ("alpha", "Macro.Move", 3),
+                ("alpha", "Macro.Move", 1),
+                ("nova", "Macro.Move", 2),
+                ("alpha", "Macro.TurnAndBurn", 3),
+                ("alpha", "Macro.TurnAndBurn", 1),
+                ("nova", "Macro.TurnAndBurn", 2),
+                ("alpha", "Macro.Move", 3),
+                ("alpha", "Macro.Move", 1),
+                ("nova", "Macro.Move", 2),
+                ("alpha", "Macro.Rotate", 1),
+                ("nova", "Macro.TurnAndBurn", 2),
+            };
+
+            for (var i = 0; i < script.Length; i++)
+            {
+                recorder.Record(new CommandDescription
+                {
+                    Id = "demo-" + i,
+                    GameId = "demo-match",
+                    PlayerId = script[i].Player,
+                    Type = script[i].Type,
+                    GameItemId = script[i].ItemId,
+                    Step = i,
+                });
+            }
+
+            registry.Register("demo-match", recorder);
+            return recorder.BuildReplay();
         }
 
         public static TransferableGame BranchToLiveGame(
@@ -238,6 +352,45 @@ namespace SpaceBattle.Lib
             var branched = Ioc.Resolve<TransferableGame>("Game.Restore", snapshotJson, threads[targetIndex]);
             Ioc.Resolve<ICommand>("Replay.Start", branched).Execute();
             return branched;
+        }
+
+        private static GameSnapshot BuildFrameSnapshot(
+            GameSnapshot initial,
+            EnumerableGameObjectRepository rawRepository,
+            SnapshotValueCodecs codecs,
+            string effectiveRulesVersion,
+            string effectiveRulesConfig,
+            long currentStep,
+            HashSet<string> seenPlayers,
+            List<string> players,
+            ref int nextEntityId)
+        {
+            var items = new Dictionary<int, Dictionary<string, Dictionary<string, JsonElement>>>();
+            foreach (var currentId in rawRepository.Ids)
+            {
+                var item = rawRepository.Get(currentId);
+                items[currentId] = WriteItem(item, codecs);
+                nextEntityId = Math.Max(nextEntityId, currentId + 1);
+                GameSnapshotBuilder.CollectOwner(item, seenPlayers, players);
+            }
+
+            return new GameSnapshot
+            {
+                SchemaVersion = 2,
+                GameId = initial.GameId,
+                RulesVersion = effectiveRulesVersion,
+                Rules = initial.Rules,
+                RulesConfig = effectiveRulesConfig,
+                CurrentStep = currentStep,
+                NextEntityId = nextEntityId,
+                CommandLimit = initial.CommandLimit,
+                Players = new List<string>(players),
+                IsGameOver = initial.IsGameOver,
+                WinnerPlayerId = initial.WinnerPlayerId,
+                Items = items,
+                ActiveActions = new List<ActiveActionDescriptor>(initial.ActiveActions),
+                Commands = new List<CommandDescription>(),
+            };
         }
 
         private static void RestoreItems(

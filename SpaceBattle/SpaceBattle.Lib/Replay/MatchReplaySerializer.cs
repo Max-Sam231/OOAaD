@@ -11,6 +11,13 @@ namespace SpaceBattle.Lib
             return JsonSerializer.Serialize(replay, SnapshotSerializerOptionsBuilder.Default);
         }
 
+        public static string SerializeFrames(ReplayFramesResponse response)
+        {
+            ArgumentNullException.ThrowIfNull(response);
+
+            return JsonSerializer.Serialize(response, SnapshotSerializerOptionsBuilder.Default);
+        }
+
         public static MatchReplay Deserialize(string json)
         {
             try

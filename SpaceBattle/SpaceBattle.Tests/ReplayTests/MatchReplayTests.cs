@@ -141,8 +141,11 @@ namespace SpaceBattle.Test
         public void MatchReplaySerializer_RoundTripsAndRejectsMalformedPayloads()
         {
             Assert.Throws<ArgumentNullException>(() => MatchReplaySerializer.Serialize(null!));
+            Assert.Throws<ArgumentNullException>(() => MatchReplaySerializer.SerializeFrames(null!));
             Assert.Throws<ArgumentNullException>(() => MatchReplayBuilder.Build(null!, Array.Empty<CommandDescription>()));
             Assert.Throws<ArgumentNullException>(() => MatchReplayBuilder.Build(CreateMinimalSnapshot(), null!));
+            Assert.Throws<ArgumentNullException>(() => MatchReplayBuilder.CreateDemoReplay(null!, new MatchReplayRegistry()));
+            Assert.Throws<ArgumentNullException>(() => MatchReplayBuilder.CreateDemoReplay(new object(), null!));
 
             var replay = MatchReplayBuilder.Build(
                 CreateMinimalSnapshot("g-ser", 1),
@@ -337,6 +340,24 @@ namespace SpaceBattle.Test
                     Assert.Equal("2.0.0", whatIfReplay.RulesVersion);
                     Assert.Equal(whatIfRules, whatIfReplay.RulesConfig);
                     Assert.Equal(1, whatIfReplay.CurrentStep);
+
+                    var framesAll = Ioc.Resolve<ReplayFramesResponse>("Replay.Frames", replay);
+                    Assert.Equal(3, framesAll.Frames.Count);
+                    Assert.Null(framesAll.Frames[0].Command);
+                    Assert.Equal("m0", framesAll.Frames[1].Command!.Id);
+                    Assert.Equal("m1", framesAll.Frames[2].Command!.Id);
+
+                    var framesStep1 = Ioc.Resolve<ReplayFramesResponse>("Replay.Frames", replay, (long?)1L);
+                    Assert.Equal(2, framesStep1.Frames.Count);
+
+                    var framesWhatIf = Ioc.Resolve<ReplayFramesResponse>("Replay.Frames", replay, (long?)1L, whatIfRules);
+                    Assert.Equal("2.0.0", framesWhatIf.Frames[^1].Snapshot.RulesVersion);
+
+                    var demoReplay = Ioc.Resolve<MatchReplay>("Replay.Demo");
+                    Assert.Equal("demo-match", demoReplay.InitialSnapshot.GameId);
+                    Assert.Equal(16, demoReplay.Commands.Count);
+                    var demoFrames = Ioc.Resolve<ReplayFramesResponse>("Replay.Frames", demoReplay);
+                    Assert.Equal(17, demoFrames.Frames.Count);
                 })).Execute();
         }
 
@@ -643,6 +664,47 @@ namespace SpaceBattle.Test
                     }),
                     boundedScope);
                 Assert.Equal(503, branch503.StatusCode);
+
+                var viewerResp = await http.GetAsync("/replay/viewer", cts.Token);
+                Assert.Equal(HttpStatusCode.OK, viewerResp.StatusCode);
+                Assert.Equal("text/html", viewerResp.Content.Headers.ContentType?.MediaType);
+                var viewerHtml = await viewerResp.Content.ReadAsStringAsync(cts.Token);
+                Assert.Contains("<canvas id=\"arena\">", viewerHtml);
+
+                var demoResp = await http.PostAsync("/replay/demo", null, cts.Token);
+                Assert.Equal(HttpStatusCode.OK, demoResp.StatusCode);
+                var demoJson = await demoResp.Content.ReadAsStringAsync(cts.Token);
+                var demoParsed = MatchReplaySerializer.Deserialize(demoJson);
+                Assert.Equal(16, demoParsed.Commands.Count);
+
+                var demoGetResp = await http.GetAsync("/replay/demo-match", cts.Token);
+                Assert.Equal(HttpStatusCode.OK, demoGetResp.StatusCode);
+
+                var framesReq = JsonSerializer.Serialize(new ReplaySeekRequest { ReplayJson = demoJson, ToStep = 4 });
+                var framesResp = await http.PostAsync(
+                    "/replay/frames",
+                    new StringContent(framesReq, Encoding.UTF8, "application/json"),
+                    cts.Token);
+                Assert.Equal(HttpStatusCode.OK, framesResp.StatusCode);
+                using (var framesDoc = JsonDocument.Parse(await framesResp.Content.ReadAsStringAsync(cts.Token)))
+                {
+                    Assert.Equal(5, framesDoc.RootElement.GetProperty("frames").GetArrayLength());
+                }
+
+                var framesBadJson = await http.PostAsync("/replay/frames", new StringContent("{", Encoding.UTF8, "application/json"), cts.Token);
+                Assert.Equal(HttpStatusCode.BadRequest, framesBadJson.StatusCode);
+
+                var framesNull = await http.PostAsync("/replay/frames", new StringContent("null", Encoding.UTF8, "application/json"), cts.Token);
+                Assert.Equal(HttpStatusCode.BadRequest, framesNull.StatusCode);
+
+                var framesEmpty = await http.PostAsync("/replay/frames", new StringContent("{\"replay_json\":\"\"}", Encoding.UTF8, "application/json"), cts.Token);
+                Assert.Equal(HttpStatusCode.BadRequest, framesEmpty.StatusCode);
+
+                var framesInvalid = await http.PostAsync(
+                    "/replay/frames",
+                    new StringContent(JsonSerializer.Serialize(new ReplaySeekRequest { ReplayJson = "{" }), Encoding.UTF8, "application/json"),
+                    cts.Token);
+                Assert.Equal(HttpStatusCode.BadRequest, framesInvalid.StatusCode);
 
                 var shutdownResp = await http.PostAsync("/admin/shutdown", null, cts.Token);
                 Assert.Equal(HttpStatusCode.OK, shutdownResp.StatusCode);
