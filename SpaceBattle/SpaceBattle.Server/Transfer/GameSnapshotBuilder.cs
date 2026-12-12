@@ -1,7 +1,7 @@
 using System.Text.Json;
 using SpaceBattle.Lib;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public static class GameSnapshotBuilder
     {

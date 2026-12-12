@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using SpaceBattle.Server.Transfer;
 
 namespace SpaceBattle.Server.Api.Controllers
 {

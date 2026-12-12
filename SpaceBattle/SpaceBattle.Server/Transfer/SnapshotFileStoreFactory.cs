@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public static class SnapshotFileStoreFactory
     {

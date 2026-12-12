@@ -1,6 +1,6 @@
 using App;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public sealed class ForwardRemoteMessageCommand : ICommand
     {

@@ -7,7 +7,6 @@ using App.Scopes;
 using SpaceBattle.Lib;
 using SpaceBattle.Server;
 using SpaceBattle.Server.Api;
-using SpaceBattle.Server.Transfer;
 using Xunit.Abstractions;
 
 namespace SpaceBattle.Test

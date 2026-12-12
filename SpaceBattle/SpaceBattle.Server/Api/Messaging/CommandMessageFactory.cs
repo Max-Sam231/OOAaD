@@ -3,7 +3,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using SpaceBattle.Lib;
-using SpaceBattle.Server.Transfer;
 
 namespace SpaceBattle.Server.Api
 {

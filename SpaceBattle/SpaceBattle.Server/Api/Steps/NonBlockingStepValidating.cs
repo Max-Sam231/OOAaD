@@ -1,5 +1,4 @@
 using SpaceBattle.Lib;
-using SpaceBattle.Server.Transfer;
 
 namespace SpaceBattle.Server.Api
 {

@@ -1,7 +1,7 @@
 using App;
 using SpaceBattle.Lib;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public class TransferGameCommand : ICommand
     {

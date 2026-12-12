@@ -2,7 +2,7 @@ using System.Threading.Channels;
 using App;
 using SpaceBattle.Lib;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public sealed class AsyncChannelCommandReceiver : ITryCommandReceiver, IAsyncDisposable
     {

@@ -1,6 +1,6 @@
 using SpaceBattle.Lib;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public interface IActiveActionTracking
     {

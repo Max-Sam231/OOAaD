@@ -1,4 +1,4 @@
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public static class QuarantineDelayFactory
     {

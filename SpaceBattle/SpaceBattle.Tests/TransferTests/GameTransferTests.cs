@@ -4,7 +4,7 @@ using App.Scopes;
 using SpaceBattle.Lib;
 using Xunit;
 using SpaceBattle.Server.Api;
-using SpaceBattle.Server.Transfer;
+using SpaceBattle.Server;
 
 namespace SpaceBattle.Test
 {

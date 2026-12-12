@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public static class ServerSnapshotSerializer
     {

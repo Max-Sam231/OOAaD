@@ -3,7 +3,7 @@ using App;
 using SpaceBattle.Lib;
 using SpaceBattle.Server.Api;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public sealed class ServerRuntimeState
     {

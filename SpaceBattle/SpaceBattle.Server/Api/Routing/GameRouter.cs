@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using SpaceBattle.Lib;
-using SpaceBattle.Server.Transfer;
 
 namespace SpaceBattle.Server.Api
 {

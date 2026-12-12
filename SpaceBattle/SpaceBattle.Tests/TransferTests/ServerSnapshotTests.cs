@@ -5,7 +5,6 @@ using SpaceBattle.Lib;
 using SpaceBattle.Server;
 using Xunit;
 using SpaceBattle.Server.Api;
-using SpaceBattle.Server.Transfer;
 
 namespace SpaceBattle.Test
 {

@@ -1,7 +1,7 @@
 using App;
 using SpaceBattle.Server.Api;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public sealed class MigrateGameToRemoteCommand : ICommand
     {

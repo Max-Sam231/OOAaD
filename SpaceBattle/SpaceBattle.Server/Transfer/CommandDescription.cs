@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace SpaceBattle.Server.Transfer
+namespace SpaceBattle.Server
 {
     public class CommandDescription
     {

@@ -2,7 +2,7 @@ using System.Text;
 using System.Text.Json;
 using SpaceBattle.Lib;
 using SpaceBattle.Server.Api;
-using SpaceBattle.Server.Transfer;
+using SpaceBattle.Server;
 
 namespace SpaceBattle.Test
 {
