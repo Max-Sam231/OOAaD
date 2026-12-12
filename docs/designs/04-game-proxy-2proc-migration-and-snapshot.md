@@ -1,8 +1,8 @@
 # Спецификация `04`: Deadlock-Free `GameProxy`, 2-процессная миграция, `ServerSnapshot` и полные 2PC-транзакции
 
-* **Статус:** Zero-Decision Delta Spec (поверх сведённого `origin/*` после Spec `01`)
+* **Статус:** Zero-Decision Delta Spec (поверх сведённого `origin/*` после Spec `01`; уточнена по `D-025` для единой папки `SpaceBattle.Server/Transfer/` и MVC `MigrationController`)
 * **Трек / Владелец:** Track C — Teammate 3 (Максим)
-* **Связанные решения (`docs/DECISIONS.md`):** `D-010`, `D-014`, `D-015`, `D-017`, `D-018`, `D-019`, `D-020` *(расширяет `origin/*` `D-004`, `D-005`, `D-006`)*
+* **Связанные решения (`docs/DECISIONS.md`):** `D-010`, `D-014`, `D-015`, `D-017`, `D-018`, `D-019`, `D-020`, `D-025` *(расширяет `origin/*` `D-004`, `D-005`, `D-006`)*
 * **Зависимости (DAG):** `01-reconciliation-and-value-types.md` (`CommandDescription`, `IGameRouter`, `IGameReceiverTable`); стыкуется по контрактам с `02-rules-and-scope-hot-reload.md` (`ProxyScope`, `Game.Rules.{Parse,Apply,Version,Config}`) и `03-server-endpoint-routing-and-step.md` (`DeliverMessageCommand`, `Server.Ingress.Paused`, `Server.Thread.TryEnqueue`, `ServerBootstrap`).
 * **Целевое решение:** `SpaceBattle/SpaceBattle.sln` (`SpaceBattle.Lib`, `SpaceBattle.Server`, `SpaceBattle.Tests`)
 * **Источники требований:** `ПЗ_3:249–273, 409–736`, `ПЗ_4:469–678`, `ПЗ_5 00:00–01:36, 06:40–10:15`, `ПЗ_6 50:00–64:20`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`.
@@ -281,7 +281,7 @@ public interface ITransactionParticipant
 | `Create` | `Server/QuiesceServerThreadCommand.cs` | `ICommand`: вызывает `_state.RequestQuiesce()`. |
 | `Modify` | `Server/RegisterIoCDependencyServerThread.cs` | Опциональный `boundedCapacity`, `"Server.Thread.TryEnqueue"`, прямой `"Server.Thread.Stop.Hard"`, `"Server.Thread.Quiesce"`. |
 
-#### 1.2. `SpaceBattle/SpaceBattle.Lib/Transfer/`
+#### 1.2. `SpaceBattle/SpaceBattle.Server/Transfer/` (`D-025`, единая папка `Transfer/` в сервере; кодеки `SnapshotValueCodecs.cs` и `RegisterIoCDependencySnapshotCodecs.cs` перенесены в `SpaceBattle/SpaceBattle.Lib/Rules/`)
 | Действие | Файл | Контракт / Изменения |
 | :-: | :--- | :--- |
 | `Create` | `Transfer/IQuarantineDelay.cs` | `void Schedule(TimeSpan duration, Action onElapsed);` |
@@ -328,10 +328,13 @@ public interface ITransactionParticipant
 | `Create` | `Transactions/TransactionalCommandReceiver.cs` | Staged outbox `ICommandReceiver, ITransactionParticipant` под ключом `"Game.Command.Receiver"`. |
 | `Modify` | `Transactions/RegisterIoCDependencyTransactions.cs` | Единственная регистрация `Game.Transactions`, `Game.Item.*`, `Game.Repository.*`, `Game.Command.Receiver`, `Commands.InTransaction`. |
 
-#### 1.4. `SpaceBattle/SpaceBattle.Server/`
+#### 1.4. `SpaceBattle/SpaceBattle.Server/` (`D-023`, `D-025`)
 | Действие | Файл | Контракт / Изменения |
 | :-: | :--- | :--- |
-| `Modify` | `SpaceBattle.Server/ServerBootstrap.cs` | Добавляет 3 прямых маршрута миграции (`POST /migrate/start`, `POST /migrate/import`, `POST /migrate/forward`) и подключает `CaptureServerSnapshotCommand` в `POST /admin/shutdown?snapshotPath=...` (0 `switch`, 0 `IoC.Scope.Current` после `await`). |
+| `Create` | `SpaceBattle.Server/Api/Controllers/MigrationController.cs` | MVC `[ApiController]`, `[Route("migrate")]`: `POST start`, `POST import`, `POST forward` через `TransferHttpRequestBuilder` и `ServerRuntimeContext` (0 `new`, 0 `switch`, 0 `IoC.Scope.Current` после `await`). |
+| `Modify` | `SpaceBattle.Server/ServerRegisterController.cs` | Однократный `InitCommand` (`Interlocked.Exchange`), L2B-регистрации адаптеров/команд/карантина, L2A `RegisterIoCDependencyTransferableGame`, запуск воркеров `ServerThread`, подключение `CaptureServerSnapshotCommand` в `"Server.Admin.Shutdown"`. |
+| `Modify` | `SpaceBattle.Server/ServerRuntimeContext.cs` | Добавляет `ServerRuntime`, `ServerScope` и `ExecuteMigrateStart` для `MigrationController` и `ServerBootstrap`. |
+| `Modify` | `SpaceBattle.Server/ServerBootstrap.cs` | Тонкий Kestrel-хост: останавливает воркеры (`StopAllThreads(hard: true)`) и освобождает удалённые каналы (`DisposeRemoteChannelsAsync()`) в `finally`. |
 
 ### 2. План xUnit-тестов для 100.00% Line & Branch Coverage (`INV-8`)
 

@@ -1,6 +1,6 @@
 using App;
 
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server
 {
     public class JournaledCommand : ICommand
     {

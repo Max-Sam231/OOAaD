@@ -10,16 +10,22 @@ namespace SpaceBattle.Server
             IGameConnectionRegistry connections,
             ICommandMessageDecoding decoder,
             ServerOptions options,
+            ServerRuntimeState serverRuntime,
+            object serverScope,
             Action<string> executeHotReload,
-            Action<string?> executeShutdown)
+            Action<string?> executeShutdown,
+            Action<string, string> executeMigrateStart)
         {
             Router = router;
             IsIngressPaused = isIngressPaused;
             Connections = connections;
             Decoder = decoder;
             Options = options;
+            ServerRuntime = serverRuntime;
+            ServerScope = serverScope;
             ExecuteHotReload = executeHotReload;
             ExecuteShutdown = executeShutdown;
+            ExecuteMigrateStart = executeMigrateStart;
         }
 
         public IGameRouter Router { get; }
@@ -32,8 +38,14 @@ namespace SpaceBattle.Server
 
         public ServerOptions Options { get; }
 
+        public ServerRuntimeState ServerRuntime { get; }
+
+        public object ServerScope { get; }
+
         public Action<string> ExecuteHotReload { get; }
 
         public Action<string?> ExecuteShutdown { get; }
+
+        public Action<string, string> ExecuteMigrateStart { get; }
     }
 }
