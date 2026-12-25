@@ -64,14 +64,19 @@ namespace SpaceBattle.Test
                         var repo = new EnumerableGameObjectRepository();
                         repo.Set(1, new Dictionary<string, object>());
                         var localCount = 0;
-                        var tickCommand = new DelegatingCommand(() =>
+                        Action noop = static () => { };
+                        var milestones = new Dictionary<int, Action>
                         {
-                            localCount++;
-                            if (localCount == messagesPerClient)
+                            [messagesPerClient] = () =>
                             {
                                 Interlocked.Add(ref processed, localCount);
                                 allDone.Signal();
-                            }
+                            },
+                        };
+                        var tickCommand = new DelegatingCommand(() =>
+                        {
+                            localCount++;
+                            milestones.GetValueOrDefault(localCount, noop)();
                         });
 
                         new InSeparateScopeCommand(
@@ -108,12 +113,24 @@ namespace SpaceBattle.Test
                 },
                 uri => startedTcs.TrySetResult(uri));
 
-            Uri? baseUri = null;
+            Func<Task> shutdownServer = () =>
+            {
+                cts.Cancel();
+                return Task.CompletedTask;
+            };
             var sw = new Stopwatch();
 
             try
             {
-                baseUri = await startedTcs.Task.WaitAsync(cts.Token);
+                var baseUri = await startedTcs.Task.WaitAsync(cts.Token);
+                var resolvedBaseUri = baseUri;
+                shutdownServer = async () =>
+                {
+                    using var http = new HttpClient();
+                    using var shutdownResponse = await http.PostAsync(new Uri(resolvedBaseUri, "/admin/shutdown"), null, cts.Token);
+                    Assert.Equal(HttpStatusCode.OK, shutdownResponse.StatusCode);
+                    await serverTask.WaitAsync(cts.Token);
+                };
 
                 var serializedFrames = new byte[clientCount][][];
                 for (var c = 0; c < clientCount; c++)
@@ -159,46 +176,29 @@ namespace SpaceBattle.Test
             }
             finally
             {
-                for (var c = 0; c < clients.Length; c++)
+                var closeHandlers = new Dictionary<WebSocketState, Func<ClientWebSocket, Task>>
                 {
-                    var ws = clients[c];
-                    if (ws != null)
+                    [WebSocketState.Open] = ws => ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token),
+                    [WebSocketState.CloseReceived] = ws => ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token),
+                };
+                foreach (var ws in clients.OfType<ClientWebSocket>())
+                {
+                    using (ws)
                     {
-                        if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
-                        {
-                            await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
-                        }
-
-                        ws.Dispose();
+                        await closeHandlers.GetValueOrDefault(ws.State, static _ => Task.CompletedTask)(ws);
                     }
                 }
 
-                if (baseUri != null)
+                await shutdownServer();
+
+                foreach (var worker in threads.OfType<ServerThread>())
                 {
-                    using var http = new HttpClient();
-                    using var shutdownResponse = await http.PostAsync(new Uri(baseUri, "/admin/shutdown"), null, cts.Token);
-                    Assert.Equal(HttpStatusCode.OK, shutdownResponse.StatusCode);
-                    await serverTask.WaitAsync(cts.Token);
-                }
-                else
-                {
-                    cts.Cancel();
+                    worker.Receive(new SoftStopServerThreadCommand(worker.State));
                 }
 
-                foreach (var worker in threads)
+                foreach (var worker in threads.OfType<ServerThread>())
                 {
-                    if (worker != null)
-                    {
-                        worker.Receive(new SoftStopServerThreadCommand(worker.State));
-                    }
-                }
-
-                foreach (var worker in threads)
-                {
-                    if (worker != null)
-                    {
-                        Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
-                    }
+                    Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
                 }
             }
 

@@ -154,23 +154,13 @@ namespace SpaceBattle.Test
             var delivered = new List<string>();
             var retiredCount = 0;
             var poison = new DelegatingCommand(() => { });
-            var accept = false;
-
-            var target = new FakeTryCommandReceiver(cmd =>
+            Func<ICommand, bool> regularHandler = static _ => false;
+            var targetHandlers = new Dictionary<ICommand, Func<ICommand, bool>>(ReferenceEqualityComparer.Instance)
             {
-                if (ReferenceEquals(cmd, poison))
-                {
-                    throw new InvalidOperationException("draining-poison");
-                }
-
-                if (!accept)
-                {
-                    return false;
-                }
-
-                cmd.Execute();
-                return true;
-            });
+                [poison] = static _ => throw new InvalidOperationException("draining-poison"),
+            };
+            var target = new FakeTryCommandReceiver(cmd =>
+                targetHandlers.GetValueOrDefault(cmd, regularHandler)(cmd));
 
             var proxy = new GameProxy(quantum, target, () => retiredCount++);
             var first = new DelegatingCommand(() => delivered.Add("first"));
@@ -188,23 +178,29 @@ namespace SpaceBattle.Test
             Assert.Empty(delivered);
             Assert.False(quantum.IsIdle);
 
-            accept = true;
+            regularHandler = static cmd =>
+            {
+                cmd.Execute();
+                return true;
+            };
             quantum.Start();
             proxy.Execute();
             Assert.Equal(new[] { "first" }, delivered);
             Assert.False(quantum.IsIdle);
 
             var newTargetDelivered = new List<string>();
-            proxy.AttachTarget(new FakeTryCommandReceiver(cmd =>
+            var rerouteHandlers = new Dictionary<ICommand, Func<ICommand, bool>>(ReferenceEqualityComparer.Instance)
             {
-                if (ReferenceEquals(cmd, poison))
-                {
-                    throw new InvalidOperationException("draining-poison");
-                }
-
-                newTargetDelivered.Add("rerouted");
-                return true;
-            }));
+                [poison] = static _ => throw new InvalidOperationException("draining-poison"),
+            };
+            proxy.AttachTarget(new FakeTryCommandReceiver(cmd =>
+                rerouteHandlers.GetValueOrDefault(
+                    cmd,
+                    _ =>
+                    {
+                        newTargetDelivered.Add("rerouted");
+                        return true;
+                    })(cmd)));
 
             quantum.Start();
             proxy.Execute();
@@ -411,17 +407,17 @@ namespace SpaceBattle.Test
             game.Sending.Send(new CommandDescription { Id = "", GameId = "", Type = "Commands.LogHit", GameItemId = 1 });
             game.Sending.Send(new CommandDescription { Id = "explicit-id", GameId = "", Type = "Commands.LogHit", GameItemId = 1 });
 
-            var deadline = DateTime.UtcNow.Add(Timeout);
-            while (DateTime.UtcNow < deadline)
+            bool HasBothEntries()
             {
                 lock (log)
                 {
-                    if (log.Count == 2)
-                    {
-                        break;
-                    }
+                    return log.Count == 2;
                 }
+            }
 
+            var deadline = DateTime.UtcNow.Add(Timeout);
+            while (!HasBothEntries() && DateTime.UtcNow < deadline)
+            {
                 Thread.Sleep(5);
             }
 

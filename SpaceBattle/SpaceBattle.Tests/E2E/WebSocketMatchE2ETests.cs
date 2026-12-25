@@ -47,17 +47,12 @@ namespace SpaceBattle.Test
 
             static bool HasGameOver(IReadOnlyList<string> frames)
             {
-                for (var i = 0; i < frames.Count; i++)
+                return frames.Any(frame =>
                 {
-                    using var doc = JsonDocument.Parse(frames[i]);
-                    if (doc.RootElement.TryGetProperty("kind", out var kind)
-                        && string.Equals(kind.GetString(), "game_over", StringComparison.Ordinal))
-                    {
-                        return true;
-                    }
-                }
-
-                return false;
+                    using var doc = JsonDocument.Parse(frame);
+                    return doc.RootElement.TryGetProperty("kind", out var kind)
+                        && string.Equals(kind.GetString(), "game_over", StringComparison.Ordinal);
+                });
             }
 
             var p1Task = player1.PlayWebSocketAsync(wsUri, HasGameOver, cts.Token);

@@ -20,12 +20,9 @@ namespace SpaceBattle.Test
             EnsureInitialized();
             Ioc.Resolve<ICommand>("IoC.Scope.Current.Clear").Execute();
 
-            foreach (var dir in _tempDirs)
+            foreach (var dir in _tempDirs.Where(Directory.Exists))
             {
-                if (Directory.Exists(dir))
-                {
-                    Directory.Delete(dir, recursive: true);
-                }
+                Directory.Delete(dir, recursive: true);
             }
         }
 

@@ -79,22 +79,13 @@ namespace SpaceBattle.Test
             Assert.True(quantumState.IsIdle);
             Assert.Empty(delivered);
 
-            var acceptMode = false;
-            var target = new FakeTryCommandReceiver(cmd =>
+            Func<ICommand, bool> regularHandler = static _ => false;
+            var targetHandlers = new Dictionary<ICommand, Func<ICommand, bool>>(ReferenceEqualityComparer.Instance)
             {
-                if (ReferenceEquals(cmd, poison))
-                {
-                    throw new InvalidOperationException("poison-message");
-                }
-
-                if (!acceptMode)
-                {
-                    return false;
-                }
-
-                cmd.Execute();
-                return true;
-            });
+                [poison] = static _ => throw new InvalidOperationException("poison-message"),
+            };
+            var target = new FakeTryCommandReceiver(cmd =>
+                targetHandlers.GetValueOrDefault(cmd, regularHandler)(cmd));
 
             proxy.AttachTarget(target);
 
@@ -103,7 +94,11 @@ namespace SpaceBattle.Test
             Assert.False(quantumState.IsIdle);
             Assert.Empty(delivered);
 
-            acceptMode = true;
+            regularHandler = static cmd =>
+            {
+                cmd.Execute();
+                return true;
+            };
             quantumState.Start();
             proxy.Execute();
             Assert.Equal(new[] { "1" }, delivered);
@@ -184,7 +179,7 @@ namespace SpaceBattle.Test
             var spinDeadline = DateTime.UtcNow.Add(Timeout);
             while (boundedThread.State.ActiveProxies > 0 && DateTime.UtcNow < spinDeadline)
             {
-                if (fakeDelay.PendingCount > 0)
+                for (var pending = Math.Min(1, fakeDelay.PendingCount); pending > 0; pending--)
                 {
                     fakeDelay.FireNext();
                 }
@@ -266,24 +261,24 @@ namespace SpaceBattle.Test
                     "Game.Item.Create",
                     new Dictionary<string, object> { ["Seq"] = 0 }));
 
+                var game1Milestones = new Dictionary<int, Action>
+                {
+                    [6] = game1Done.Set,
+                    [7] = game1ReverseDone.Set,
+                    [8] = game1RelayDone.Set,
+                };
+                var game2Milestones = new Dictionary<int, Action>
+                {
+                    [6] = game2Done.Set,
+                };
+
                 Register("Commands.Step1", args => new TestActionCommand(() =>
                 {
                     var item = (IDictionary<string, object>)args[0];
                     var next = (int)item["Seq"] + 1;
                     item["Seq"] = next;
                     log1.Enqueue(next);
-                    if (next == 6)
-                    {
-                        game1Done.Set();
-                    }
-                    else if (next == 7)
-                    {
-                        game1ReverseDone.Set();
-                    }
-                    else if (next == 8)
-                    {
-                        game1RelayDone.Set();
-                    }
+                    game1Milestones.GetValueOrDefault(next, static () => { })();
                 }));
 
                 Register("Commands.Step2", args => new TestActionCommand(() =>
@@ -292,10 +287,7 @@ namespace SpaceBattle.Test
                     var next = (int)item["Seq"] + 1;
                     item["Seq"] = next;
                     log2.Enqueue(next);
-                    if (next == 6)
-                    {
-                        game2Done.Set();
-                    }
+                    game2Milestones.GetValueOrDefault(next, static () => { })();
                 }));
             }));
 
@@ -311,14 +303,15 @@ namespace SpaceBattle.Test
             threadA.Start();
             threadB.Start();
 
+            var healthyMilestones = new Dictionary<int, Action>
+            {
+                [10] = healthyDone.Set,
+            };
             for (var i = 0; i < 10; i++)
             {
                 healthyGame3.Receive(new TestActionCommand(() =>
                 {
-                    if (Interlocked.Increment(ref healthyTicks) == 10)
-                    {
-                        healthyDone.Set();
-                    }
+                    healthyMilestones.GetValueOrDefault(Interlocked.Increment(ref healthyTicks), static () => { })();
                 }));
             }
 

@@ -79,20 +79,17 @@ namespace SpaceBattle.Test
 
             var checkedPairs = new List<(int A, int B)>();
             Register("Game.Collision.Check", _ => true);
+            var onCollisionTarget = new Dictionary<int, Action>
+            {
+                [2] = () => grid.RemoveObject(2),
+                [3] = () => grid.RemoveObject(1),
+            };
             Register("Game.Collision.Event", args =>
             {
                 var a = (IdentifiedCollidingObject)args[0];
                 var b = (IdentifiedCollidingObject)args[1];
                 checkedPairs.Add((a.ObjectId, b.ObjectId));
-                if (b.ObjectId == 2)
-                {
-                    grid.RemoveObject(2);
-                }
-
-                if (b.ObjectId == 3)
-                {
-                    grid.RemoveObject(1);
-                }
+                onCollisionTarget.GetValueOrDefault(b.ObjectId, static () => { })();
 
                 return new DelegatingCommand(() => { });
             });

@@ -40,21 +40,17 @@ namespace SpaceBattle.Test
             Register("Commands.Empty", _ => new DelegatingCommand(() => { }));
             Register("Game.Actions.Registry", _ => activeActions);
             Register("Game.Victory.TargetType", _ => "Ship");
-            Register("Game.Entity.Template.Resolve", args =>
+            var templates = new Dictionary<string, Func<Dictionary<string, object>>>(StringComparer.Ordinal)
             {
-                var type = (string)args[0];
-                if (string.Equals(type, "Mine", StringComparison.Ordinal))
+                ["Mine"] = static () => new Dictionary<string, object>
                 {
-                    return new Dictionary<string, object>
-                    {
-                        ["Speed"] = 0,
-                        ["IsAlive"] = true,
-                        ["TickAction"] = "Commands.Empty",
-                    };
-                }
-
-                return new Dictionary<string, object>();
-            });
+                    ["Speed"] = 0,
+                    ["IsAlive"] = true,
+                    ["TickAction"] = "Commands.Empty",
+                },
+            };
+            Register("Game.Entity.Template.Resolve", args =>
+                templates.GetValueOrDefault((string)args[0], static () => new Dictionary<string, object>())());
             Register("Game.Item.Owner", args =>
                 ((IDictionary<string, object>)args[0]).TryGetValue("OwnerId", out var raw) && raw is string s ? s : string.Empty);
         }

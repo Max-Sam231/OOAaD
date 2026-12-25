@@ -21,12 +21,9 @@ namespace SpaceBattle.Test
             new InitCommand().Execute();
             Ioc.Resolve<ICommand>("IoC.Scope.Current.Clear").Execute();
 
-            foreach (var dir in _tempDirs)
+            foreach (var dir in _tempDirs.Where(Directory.Exists))
             {
-                if (Directory.Exists(dir))
-                {
-                    Directory.Delete(dir, recursive: true);
-                }
+                Directory.Delete(dir, recursive: true);
             }
         }
 
@@ -48,10 +45,7 @@ namespace SpaceBattle.Test
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
             var result = compilation.Emit(outputPath);
-            if (!result.Success)
-            {
-                throw new InvalidOperationException(string.Join(Environment.NewLine, result.Diagnostics));
-            }
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         }
 
         private static MatchState ReadMatchState(TransferableGame game)
@@ -105,21 +99,22 @@ namespace SpaceBattle.Test
 
                 part2.PlayInProcess(context.Router);
 
-                TransferableGame activeGame = game;
-                var deadline = DateTime.UtcNow.AddSeconds(10);
-                while (DateTime.UtcNow < deadline)
+                static TransferableGame ResolveLatest(TransferableGame current)
                 {
-                    while (activeGame.Successor != null)
+                    while (current.Successor != null)
                     {
-                        activeGame = activeGame.Successor;
+                        current = current.Successor;
                     }
 
-                    if (ReadMatchState(activeGame).IsGameOver)
-                    {
-                        break;
-                    }
+                    return current;
+                }
 
+                var activeGame = ResolveLatest(game);
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (!ReadMatchState(activeGame).IsGameOver && DateTime.UtcNow < deadline)
+                {
                     await Task.Delay(20);
+                    activeGame = ResolveLatest(activeGame);
                 }
 
                 Assert.Same(thread2, activeGame.Thread);
@@ -191,20 +186,17 @@ namespace SpaceBattle.Test
 
             ScriptedProxyAgent.Scripted("player-2", fullScript.Skip(2).ToList()).PlayInProcess(router1);
 
-            var deadline = DateTime.UtcNow.AddSeconds(15);
-            MatchState? finalState = null;
-            while (DateTime.UtcNow < deadline)
-            {
-                if (runtime2.Games.TryGetValue("http-match-1", out var entry))
-                {
-                    finalState = ReadMatchState(entry.Game);
-                    if (finalState.IsGameOver)
-                    {
-                        break;
-                    }
-                }
+            MatchState? TryReadMatchState() =>
+                runtime2.Games.TryGetValue("http-match-1", out var entry)
+                    ? ReadMatchState(entry.Game)
+                    : null;
 
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            var finalState = TryReadMatchState();
+            while (finalState?.IsGameOver != true && DateTime.UtcNow < deadline)
+            {
                 await Task.Delay(25, cts.Token);
+                finalState = TryReadMatchState();
             }
 
             Assert.NotNull(finalState);

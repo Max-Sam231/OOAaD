@@ -22,12 +22,9 @@ namespace SpaceBattle.Test
             new InitCommand().Execute();
             Ioc.Resolve<ICommand>("IoC.Scope.Current.Clear").Execute();
 
-            foreach (var dir in _tempDirs)
+            foreach (var dir in _tempDirs.Where(Directory.Exists))
             {
-                if (Directory.Exists(dir))
-                {
-                    Directory.Delete(dir, recursive: true);
-                }
+                Directory.Delete(dir, recursive: true);
             }
         }
 
@@ -75,38 +72,30 @@ namespace SpaceBattle.Test
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
             var result = compilation.Emit(outputPath);
-            if (!result.Success)
-            {
-                throw new InvalidOperationException(string.Join(Environment.NewLine, result.Diagnostics));
-            }
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         }
 
         private static async Task WaitForHealthAsync(HttpClient client, Uri baseUri, Task serverTask, CancellationToken ct)
         {
             var deadline = DateTime.UtcNow.AddSeconds(10);
-            while (DateTime.UtcNow < deadline)
+            var healthy = false;
+            while (!healthy && DateTime.UtcNow < deadline)
             {
-                if (serverTask.IsFaulted)
-                {
-                    await serverTask;
-                }
+                Assert.False(serverTask.IsFaulted, serverTask.Exception?.ToString());
 
                 try
                 {
                     using var response = await client.GetAsync(new Uri(baseUri, "/health"), ct);
-                    if (response.StatusCode == HttpStatusCode.OK)
-                    {
-                        return;
-                    }
+                    healthy = response.StatusCode == HttpStatusCode.OK;
                 }
                 catch (HttpRequestException)
                 {
                 }
 
-                await Task.Delay(25, ct);
+                await (healthy ? Task.CompletedTask : Task.Delay(25, ct));
             }
 
-            throw new TimeoutException("Server did not become healthy in time.");
+            Assert.True(healthy, "Server did not become healthy in time.");
         }
 
         private static async Task<string> ReceiveTextAsync(ClientWebSocket ws, CancellationToken ct)

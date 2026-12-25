@@ -357,10 +357,7 @@ namespace SpaceBattle.Test
             }
             finally
             {
-                if (File.Exists(tempPath))
-                {
-                    File.Delete(tempPath);
-                }
+                File.Delete(tempPath);
             }
         }
 

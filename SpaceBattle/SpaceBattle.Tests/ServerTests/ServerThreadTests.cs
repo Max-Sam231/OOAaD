@@ -93,15 +93,16 @@ namespace SpaceBattle.Test
         {
             var turns = 0;
             ICommand? game = null;
+            var rescheduleOnTurn = new Dictionary<int, Action>
+            {
+                [1] = () => _scheduler.MakeReady(game!),
+                [2] = () => _scheduler.MakeReady(game!),
+            };
             game = new TestActionCommand(() =>
             {
                 turns++;
                 _log.Add("game");
-
-                if (turns < 3)
-                {
-                    _scheduler.MakeReady(game!);
-                }
+                rescheduleOnTurn.GetValueOrDefault(turns, static () => { })();
             });
             _scheduler.MakeReady(game);
             _inbox.Add(new SoftStopServerThreadCommand(_state));
@@ -287,16 +288,17 @@ namespace SpaceBattle.Test
             var scheduler = new RoundRobinGameScheduler();
             var executed = 0;
 
+            var onStep = new Dictionary<int, Action>
+            {
+                [1] = state.Detach,
+            };
             ICommand? inner = null;
             inner = new TestActionCommand(() =>
             {
                 while (state.CanContinue())
                 {
                     executed++;
-                    if (executed == 1)
-                    {
-                        state.Detach();
-                    }
+                    onStep.GetValueOrDefault(executed, static () => { })();
                 }
             });
 

@@ -8,6 +8,35 @@ namespace SpaceBattle.Test
 {
     public sealed class ScriptedProxyAgent
     {
+        private static readonly Dictionary<WebSocketState, Func<ClientWebSocket, CancellationToken, Task>> GracefulCloseActions =
+            new Dictionary<WebSocketState, Func<ClientWebSocket, CancellationToken, Task>>
+            {
+                [WebSocketState.Open] = static (ws, ct) => ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", ct),
+            };
+
+        private static readonly Dictionary<WebSocketState, Func<ClientWebSocket, Task>> FallbackCloseActions =
+            new Dictionary<WebSocketState, Func<ClientWebSocket, Task>>
+            {
+                [WebSocketState.Open] = static ws => ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None),
+                [WebSocketState.CloseReceived] = static ws => ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None),
+            };
+
+        private static readonly Dictionary<WebSocketMessageType, Func<MemoryStream, byte[], int, string?>> FinalizeReceivedFrame =
+            new Dictionary<WebSocketMessageType, Func<MemoryStream, byte[], int, string?>>
+            {
+                [WebSocketMessageType.Close] = static (_, _, _) => null,
+                [WebSocketMessageType.Text] = static (ms, buffer, count) =>
+                {
+                    ms.Write(buffer, 0, count);
+                    return Encoding.UTF8.GetString(ms.ToArray());
+                },
+                [WebSocketMessageType.Binary] = static (ms, buffer, count) =>
+                {
+                    ms.Write(buffer, 0, count);
+                    return Encoding.UTF8.GetString(ms.ToArray());
+                },
+            };
+
         private readonly IReadOnlyList<CommandDescription> _script;
 
         public ScriptedProxyAgent(string playerId, IReadOnlyList<CommandDescription> script)
@@ -65,28 +94,16 @@ namespace SpaceBattle.Test
                 }
 
                 var buffer = new byte[16384];
-                while (!stopCondition(received))
+                while (!stopCondition(received) && await ReceiveFullTextAsync(ws, buffer, ct) is { } msg)
                 {
-                    var msg = await ReceiveFullTextAsync(ws, buffer, ct);
-                    if (msg is null)
-                    {
-                        break;
-                    }
-
                     received.Add(msg);
                 }
 
-                if (ws.State == WebSocketState.Open)
-                {
-                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", ct);
-                }
+                await GracefulCloseActions.GetValueOrDefault(ws.State, static (_, _) => Task.CompletedTask)(ws, ct);
             }
             finally
             {
-                if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
-                {
-                    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
-                }
+                await FallbackCloseActions.GetValueOrDefault(ws.State, static _ => Task.CompletedTask)(ws);
             }
 
             return received;
@@ -95,20 +112,14 @@ namespace SpaceBattle.Test
         private static async Task<string?> ReceiveFullTextAsync(ClientWebSocket ws, byte[] buffer, CancellationToken ct)
         {
             using var ms = new MemoryStream();
-            while (true)
+            var result = await ws.ReceiveAsync(buffer.AsMemory(), ct);
+            while (result.MessageType != WebSocketMessageType.Close && !result.EndOfMessage)
             {
-                var result = await ws.ReceiveAsync(buffer.AsMemory(), ct);
-                if (result.MessageType == WebSocketMessageType.Close)
-                {
-                    return null;
-                }
-
                 ms.Write(buffer, 0, result.Count);
-                if (result.EndOfMessage)
-                {
-                    return Encoding.UTF8.GetString(ms.ToArray());
-                }
+                result = await ws.ReceiveAsync(buffer.AsMemory(), ct);
             }
+
+            return FinalizeReceivedFrame[result.MessageType](ms, buffer, result.Count);
         }
     }
 }

@@ -23,12 +23,9 @@ namespace SpaceBattle.Test
         {
             Ioc.Resolve<ICommand>("IoC.Scope.Current.Clear").Execute();
 
-            foreach (var dir in _tempDirs)
+            foreach (var dir in _tempDirs.Where(Directory.Exists))
             {
-                if (Directory.Exists(dir))
-                {
-                    Directory.Delete(dir, recursive: true);
-                }
+                Directory.Delete(dir, recursive: true);
             }
         }
 
@@ -51,10 +48,7 @@ namespace SpaceBattle.Test
 
             var result = compilation.Emit(outputPath);
 
-            if (!result.Success)
-            {
-                throw new InvalidOperationException(string.Join(Environment.NewLine, result.Diagnostics));
-            }
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         }
 
         [Theory]

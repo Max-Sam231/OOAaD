@@ -92,14 +92,15 @@ namespace SpaceBattle.Test
             var log = new List<string>();
             var gameRuns = 0;
             ICommand? game = null;
+            var onRun = new Dictionary<int, Action>
+            {
+                [1] = () => scheduler.MakeReady(game!),
+            };
             game = new TestActionCommand(() =>
             {
                 gameRuns++;
                 log.Add($"game-{gameRuns}");
-                if (gameRuns < 2)
-                {
-                    scheduler.MakeReady(game!);
-                }
+                onRun.GetValueOrDefault(gameRuns, static () => { })();
             });
 
             scheduler.MakeReady(game);

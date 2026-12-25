@@ -66,13 +66,16 @@ namespace SpaceBattle.Test
             Memory<byte> buffer,
             CancellationToken cancellationToken)
         {
-            if (_receives.Count == 0)
-            {
-                _state = WebSocketState.CloseReceived;
-                return ValueTask.FromResult(new ValueWebSocketReceiveResult(0, WebSocketMessageType.Close, true));
-            }
+            var step = _receives.TryDequeue(out var queued) ? queued : CloseReceiveStep;
+            return step(buffer, cancellationToken);
+        }
 
-            return _receives.Dequeue()(buffer, cancellationToken);
+        private ValueTask<ValueWebSocketReceiveResult> CloseReceiveStep(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken)
+        {
+            _state = WebSocketState.CloseReceived;
+            return ValueTask.FromResult(new ValueWebSocketReceiveResult(0, WebSocketMessageType.Close, true));
         }
 
         public override Task<WebSocketReceiveResult> ReceiveAsync(
@@ -82,19 +85,20 @@ namespace SpaceBattle.Test
             throw new NotSupportedException();
         }
 
-        public override async ValueTask SendAsync(
+        public override ValueTask SendAsync(
             ReadOnlyMemory<byte> buffer,
             WebSocketMessageType messageType,
             bool endOfMessage,
             CancellationToken cancellationToken)
         {
-            if (OnSendAsync != null)
-            {
-                await OnSendAsync(buffer, cancellationToken);
-                return;
-            }
+            var handler = OnSendAsync ?? RecordSentFrameAsync;
+            return handler(buffer, cancellationToken);
+        }
 
+        private ValueTask RecordSentFrameAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
+        {
             _sentFrames.Enqueue(Encoding.UTF8.GetString(buffer.Span));
+            return ValueTask.CompletedTask;
         }
 
         public override Task SendAsync(

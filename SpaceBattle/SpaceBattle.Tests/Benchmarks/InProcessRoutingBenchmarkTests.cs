@@ -82,18 +82,20 @@ namespace SpaceBattle.Test
                             var repo = new EnumerableGameObjectRepository();
                             repo.Set(1, new Dictionary<string, object>());
                             var gameCountLocal = 0;
-                            var tickCommand = new DelegatingCommand(() =>
+                            Action noop = static () => { };
+                            var milestones = new Dictionary<int, Action>
                             {
-                                gameCountLocal++;
-                                if (gameCountLocal == warmupPerGame)
-                                {
-                                    warmupGate.Signal();
-                                }
-                                else if (gameCountLocal == expectedPerGame)
+                                [warmupPerGame] = () => warmupGate.Signal(),
+                                [expectedPerGame] = () =>
                                 {
                                     Interlocked.Add(ref processed, messagesPerGame);
                                     allDone.Signal();
-                                }
+                                },
+                            };
+                            var tickCommand = new DelegatingCommand(() =>
+                            {
+                                gameCountLocal++;
+                                milestones.GetValueOrDefault(gameCountLocal, noop)();
                             });
 
                             new InSeparateScopeCommand(
@@ -171,11 +173,7 @@ namespace SpaceBattle.Test
                     var batch = batches[g];
                     for (var s = 0; s < batch.Length; s++)
                     {
-                        var status = router.Route(batch[s]);
-                        if (status != MessageRoutingStatus.Accepted)
-                        {
-                            throw new InvalidOperationException($"Unexpected status: {status}");
-                        }
+                        Assert.Equal(MessageRoutingStatus.Accepted, router.Route(batch[s]));
                     }
                 });
 
@@ -188,21 +186,15 @@ namespace SpaceBattle.Test
                     serverScope,
                     new DelegatingCommand(() =>
                     {
-                        foreach (var worker in threads)
+                        foreach (var worker in threads.OfType<ServerThread>())
                         {
-                            if (worker != null)
-                            {
-                                Ioc.Resolve<ICommand>("Server.Thread.Stop.Soft", worker).Execute();
-                            }
+                            Ioc.Resolve<ICommand>("Server.Thread.Stop.Soft", worker).Execute();
                         }
                     })).Execute();
 
-                foreach (var worker in threads)
+                foreach (var worker in threads.OfType<ServerThread>())
                 {
-                    if (worker != null)
-                    {
-                        Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
-                    }
+                    Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
                 }
             }
 
