@@ -4,6 +4,13 @@ namespace SpaceBattle.Server
 {
     public class JournaledCommand : ICommand
     {
+        private static readonly Dictionary<bool, Action<ICommand>> ExecutionHandlers =
+            new Dictionary<bool, Action<ICommand>>
+            {
+                [false] = static _ => { },
+                [true] = static command => command.Execute(),
+            };
+
         private readonly ICommand _command;
         private readonly PendingCommandJournal _journal;
         private readonly string _id;
@@ -17,10 +24,7 @@ namespace SpaceBattle.Server
 
         public void Execute()
         {
-            if (_journal.Remove(_id))
-            {
-                _command.Execute();
-            }
+            ExecutionHandlers[_journal.Remove(_id)](_command);
         }
     }
 }

@@ -5,21 +5,22 @@ namespace SpaceBattle.Lib
 {
     public class RegisterIoCDependencyServerThread : ICommand
     {
+        private static readonly Func<object[], BlockingCollection<ICommand>>[] InboxFactories =
+        [
+            static _ => new BlockingCollection<ICommand>(),
+            static args =>
+            {
+                var boundedCapacity = (int)args[0];
+                ArgumentOutOfRangeException.ThrowIfNegativeOrZero(boundedCapacity);
+                return new BlockingCollection<ICommand>(boundedCapacity);
+            },
+        ];
+
         public void Execute()
         {
             Register("Server.Thread.Create", args =>
             {
-                BlockingCollection<ICommand> inbox;
-                if (args.Length == 0)
-                {
-                    inbox = new BlockingCollection<ICommand>();
-                }
-                else
-                {
-                    var boundedCapacity = (int)args[0];
-                    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(boundedCapacity);
-                    inbox = new BlockingCollection<ICommand>(boundedCapacity);
-                }
+                var inbox = InboxFactories[Math.Min(args.Length, 1)](args);
 
                 var scheduler = new RoundRobinGameScheduler();
                 var state = new ServerThreadState(inbox, scheduler);

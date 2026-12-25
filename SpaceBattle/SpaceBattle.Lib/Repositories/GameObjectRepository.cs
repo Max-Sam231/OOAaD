@@ -5,6 +5,12 @@ namespace SpaceBattle.Lib
 {
     public class GameObjectRepository : IReadOnlyGameObjectRepository, IWritableGameObjectRepository
     {
+        private static readonly Dictionary<bool, Action> ThrowWhenMissing = new()
+        {
+            [true] = static () => { },
+            [false] = static () => throw new KeyNotFoundException(),
+        };
+
         private readonly ConcurrentDictionary<int, IDictionary<string, object>> _repository;
 
         public GameObjectRepository()
@@ -14,11 +20,7 @@ namespace SpaceBattle.Lib
 
         public IDictionary<string, object> Get(int id)
         {
-            if (_repository.TryGetValue(id, out var gameObject))
-            {
-                return gameObject;
-            }
-            throw new KeyNotFoundException();
+            return _repository[id];
         }
 
         public void Set(int id, IDictionary<string, object> gameObject)
@@ -28,10 +30,7 @@ namespace SpaceBattle.Lib
 
         public void Remove(int id)
         {
-            if (!_repository.TryRemove(id, out _))
-            {
-                throw new KeyNotFoundException();
-            }
+            ThrowWhenMissing[_repository.TryRemove(id, out _)]();
         }
     }
 }

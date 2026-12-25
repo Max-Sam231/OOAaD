@@ -5,15 +5,28 @@ namespace SpaceBattle.Server
 {
     public static class GameSnapshotBuilder
     {
+        private static readonly Dictionary<bool, Action<string, List<string>>> OwnerCollectors =
+            new Dictionary<bool, Action<string, List<string>>>
+            {
+                [false] = static (_, _) => { },
+                [true] = static (ownerId, players) => players.Add(ownerId),
+            };
+
+        private static readonly Dictionary<bool, Action<Dictionary<string, Dictionary<string, JsonElement>>, string, Dictionary<string, JsonElement>>> PropertyWriters =
+            new Dictionary<bool, Action<Dictionary<string, Dictionary<string, JsonElement>>, string, Dictionary<string, JsonElement>>>
+            {
+                [false] = static (_, _, _) => { },
+                [true] = static (written, key, value) => written[key] = value,
+            };
+
         public static GameSnapshot Build(TransferableGame game, SnapshotValueCodecs codecs)
         {
             ArgumentNullException.ThrowIfNull(game);
             ArgumentNullException.ThrowIfNull(codecs);
 
-            if (game.Transactions.IsActive)
-            {
-                throw new InvalidOperationException("Cannot build a game snapshot while a transaction is active.");
-            }
+            SnapshotValidationPolicy.Ensure(
+                !game.Transactions.IsActive,
+                "Cannot build a game snapshot while a transaction is active.");
 
             var items = new Dictionary<int, Dictionary<string, Dictionary<string, JsonElement>>>();
             var nextEntityId = Math.Max(1, game.NextEntityId);
@@ -65,14 +78,9 @@ namespace SpaceBattle.Server
             HashSet<string> seenPlayers,
             List<string> players)
         {
-            if (item.TryGetValue("OwnerId", out var rawOwner))
-            {
-                var ownerId = rawOwner as string;
-                if (!string.IsNullOrEmpty(ownerId) && seenPlayers.Add(ownerId))
-                {
-                    players.Add(ownerId);
-                }
-            }
+            var ownerId = item.TryGetValue("OwnerId", out var rawOwner) ? rawOwner as string : null;
+            var shouldAdd = !string.IsNullOrEmpty(ownerId) && seenPlayers.Add(ownerId);
+            OwnerCollectors[shouldAdd](ownerId!, players);
         }
 
         private static Dictionary<string, Dictionary<string, JsonElement>> WriteItem(
@@ -83,10 +91,8 @@ namespace SpaceBattle.Server
 
             foreach (var property in item)
             {
-                if (codecs.TryWrite(property.Value, out var value))
-                {
-                    written[property.Key] = value;
-                }
+                var canWrite = codecs.TryWrite(property.Value, out var value);
+                PropertyWriters[canWrite](written, property.Key, value!);
             }
 
             return written;

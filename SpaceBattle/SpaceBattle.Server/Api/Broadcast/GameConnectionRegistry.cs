@@ -4,6 +4,16 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class GameConnectionRegistry : IGameConnectionRegistry
     {
+        private static readonly ConcurrentDictionary<string, IClientMessageSending> EmptyConnections =
+            new ConcurrentDictionary<string, IClientMessageSending>(StringComparer.Ordinal);
+
+        private static readonly Dictionary<bool, Action<ConcurrentDictionary<string, ConcurrentDictionary<string, IClientMessageSending>>, string>> EmptyGameCleanupActions =
+            new Dictionary<bool, Action<ConcurrentDictionary<string, ConcurrentDictionary<string, IClientMessageSending>>, string>>
+            {
+                [false] = static (_, _) => { },
+                [true] = static (games, gameId) => games.TryRemove(gameId, out _),
+            };
+
         private readonly object _sync = new object();
         private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, IClientMessageSending>> _games =
             new ConcurrentDictionary<string, ConcurrentDictionary<string, IClientMessageSending>>(StringComparer.Ordinal);
@@ -30,17 +40,9 @@ namespace SpaceBattle.Server.Api
 
             lock (_sync)
             {
-                if (!_games.TryGetValue(gameId, out var connections))
-                {
-                    return;
-                }
-
+                var connections = _games.GetValueOrDefault(gameId, EmptyConnections);
                 connections.TryRemove(connectionId, out _);
-
-                if (connections.IsEmpty)
-                {
-                    _games.TryRemove(gameId, out _);
-                }
+                EmptyGameCleanupActions[connections.IsEmpty](_games, gameId);
             }
         }
 
@@ -48,12 +50,7 @@ namespace SpaceBattle.Server.Api
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
 
-            if (!_games.TryGetValue(gameId, out var connections))
-            {
-                return;
-            }
-
-            foreach (var pair in connections)
+            foreach (var pair in _games.GetValueOrDefault(gameId, EmptyConnections))
             {
                 pair.Value.TrySend(payload);
             }
@@ -63,7 +60,7 @@ namespace SpaceBattle.Server.Api
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
 
-            return _games.TryGetValue(gameId, out var connections) ? connections.Count : 0;
+            return _games.GetValueOrDefault(gameId, EmptyConnections).Count;
         }
     }
 }

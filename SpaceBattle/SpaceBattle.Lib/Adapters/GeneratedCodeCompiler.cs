@@ -6,6 +6,12 @@ namespace SpaceBattle.Lib
 {
     public class GeneratedCodeCompiler
     {
+        private static readonly Dictionary<bool, Action<Func<string>>> ThrowIfTrue = new()
+        {
+            [false] = static _ => { },
+            [true] = static messageFactory => throw new InvalidOperationException(messageFactory()),
+        };
+
         public T Compile<T>(string source)
         {
             return Compile<T>(
@@ -31,10 +37,7 @@ namespace SpaceBattle.Lib
             using var stream = new MemoryStream();
             var result = compilation.Emit(stream);
 
-            if (!result.Success)
-            {
-                throw new InvalidOperationException(string.Join(Environment.NewLine, result.Diagnostics));
-            }
+            ThrowIfTrue[!result.Success](() => string.Join(Environment.NewLine, result.Diagnostics));
 
             stream.Seek(0, SeekOrigin.Begin);
             var assembly = targetLoadContext.LoadFromStream(stream);
@@ -43,11 +46,8 @@ namespace SpaceBattle.Lib
                 .Where(type => type.IsClass && !type.IsAbstract && typeof(T).IsAssignableFrom(type))
                 .ToList();
 
-            if (factoryTypes.Count != 1)
-            {
-                throw new InvalidOperationException(
-                    $"Generated source must declare exactly one concrete {typeof(T).Name} class, found {factoryTypes.Count}: {string.Join(", ", factoryTypes.Select(type => type.FullName))}.");
-            }
+            ThrowIfTrue[factoryTypes.Count != 1](
+                () => $"Generated source must declare exactly one concrete {typeof(T).Name} class, found {factoryTypes.Count}: {string.Join(", ", factoryTypes.Select(type => type.FullName))}.");
 
             return (T)Activator.CreateInstance(factoryTypes[0])!;
         }

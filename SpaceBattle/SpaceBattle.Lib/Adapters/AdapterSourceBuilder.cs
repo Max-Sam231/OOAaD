@@ -4,26 +4,62 @@ namespace SpaceBattle.Lib
 {
     public class AdapterSourceBuilder
     {
+        private static readonly Dictionary<bool, Action<Func<string>>> ThrowIfTrue = new()
+        {
+            [false] = static _ => { },
+            [true] = static messageFactory => throw new ArgumentException(messageFactory(), "interfaceType"),
+        };
+
+        private static readonly (Func<Type, bool> IsInvalid, Func<Type, string> Message)[] ValidationRules =
+        [
+            (static type => !type.IsInterface, static type => $"{type.FullName} is not an interface."),
+            (static type => type.GetInterfaces().Length > 0, static type => $"{type.FullName} inherits other interfaces."),
+            (HasNonPropertyMembers, static type => $"{type.FullName} declares members other than properties."),
+        ];
+
+        private static readonly Dictionary<bool, Func<string, Type, string, string, IEnumerable<string>>> GetterFragments = new()
+        {
+            [false] = static (_, _, _, _) => [],
+            [true] = static (template, interfaceType, propertyName, propertyType) =>
+            [
+                Render(
+                    template,
+                    ("PropertyType", propertyType),
+                    ("GetterKey", AdapterDependencyNaming.Getter(interfaceType, propertyName))),
+            ],
+        };
+
+        private static readonly Dictionary<bool, Func<string, Type, string, IEnumerable<string>>> SetterFragments = new()
+        {
+            [false] = static (_, _, _) => [],
+            [true] = static (template, interfaceType, propertyName) =>
+            [
+                Render(
+                    template,
+                    ("SetterKey", AdapterDependencyNaming.Setter(interfaceType, propertyName))),
+            ],
+        };
+
+        private static readonly Dictionary<bool, Func<Type, string>> TypeNameFormatters = new()
+        {
+            [false] = static type => $"global::{type.FullName!.Replace('+', '.')}",
+            [true] = static type =>
+            {
+                var definition = type.GetGenericTypeDefinition().FullName!.Split('`')[0];
+                var arguments = string.Join(", ", type.GetGenericArguments().Select(TypeName));
+
+                return $"global::{definition.Replace('+', '.')}<{arguments}>";
+            },
+        };
+
         public string Build(Type interfaceType)
         {
-            if (!interfaceType.IsInterface)
+            foreach (var rule in ValidationRules)
             {
-                throw new ArgumentException($"{interfaceType.FullName} is not an interface.", nameof(interfaceType));
-            }
-
-            if (interfaceType.GetInterfaces().Length > 0)
-            {
-                throw new ArgumentException($"{interfaceType.FullName} inherits other interfaces.", nameof(interfaceType));
+                ThrowIfTrue[rule.IsInvalid(interfaceType)](() => rule.Message(interfaceType));
             }
 
             var properties = interfaceType.GetProperties();
-            var accessors = properties.SelectMany(property => property.GetAccessors());
-
-            if (interfaceType.GetMethods().Except(accessors).Any())
-            {
-                throw new ArgumentException($"{interfaceType.FullName} declares members other than properties.", nameof(interfaceType));
-            }
-
             var classTemplate = Ioc.Resolve<string>("Adapters.Template.Class");
             var propertyTemplate = Ioc.Resolve<string>("Adapters.Template.Property");
             var getterTemplate = Ioc.Resolve<string>("Adapters.Template.Getter");
@@ -32,22 +68,8 @@ namespace SpaceBattle.Lib
             var renderedProperties = properties.Select(property =>
             {
                 var propertyType = TypeName(property.PropertyType);
-                var accessorTexts = new List<string>();
-
-                if (property.CanRead)
-                {
-                    accessorTexts.Add(Render(
-                        getterTemplate,
-                        ("PropertyType", propertyType),
-                        ("GetterKey", AdapterDependencyNaming.Getter(interfaceType, property.Name))));
-                }
-
-                if (property.CanWrite)
-                {
-                    accessorTexts.Add(Render(
-                        setterTemplate,
-                        ("SetterKey", AdapterDependencyNaming.Setter(interfaceType, property.Name))));
-                }
+                var accessorTexts = GetterFragments[property.CanRead](getterTemplate, interfaceType, property.Name, propertyType)
+                    .Concat(SetterFragments[property.CanWrite](setterTemplate, interfaceType, property.Name));
 
                 return Render(
                     propertyTemplate,
@@ -63,6 +85,13 @@ namespace SpaceBattle.Lib
                 ("Properties", string.Join(Environment.NewLine, renderedProperties)));
         }
 
+        private static bool HasNonPropertyMembers(Type interfaceType)
+        {
+            var accessors = interfaceType.GetProperties().SelectMany(property => property.GetAccessors());
+
+            return interfaceType.GetMethods().Except(accessors).Any();
+        }
+
         private static string Render(string template, params (string Name, string Value)[] values)
         {
             return values.Aggregate(template, (text, value) => text.Replace("{{" + value.Name + "}}", value.Value));
@@ -70,15 +99,7 @@ namespace SpaceBattle.Lib
 
         private static string TypeName(Type type)
         {
-            if (type.IsGenericType)
-            {
-                var definition = type.GetGenericTypeDefinition().FullName!.Split('`')[0];
-                var arguments = string.Join(", ", type.GetGenericArguments().Select(TypeName));
-
-                return $"global::{definition.Replace('+', '.')}<{arguments}>";
-            }
-
-            return $"global::{type.FullName!.Replace('+', '.')}";
+            return TypeNameFormatters[type.IsGenericType](type);
         }
     }
 }

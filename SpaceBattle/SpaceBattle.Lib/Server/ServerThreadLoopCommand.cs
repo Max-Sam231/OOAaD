@@ -5,16 +5,15 @@ namespace SpaceBattle.Lib
 {
     public class ServerThreadLoopCommand : ICommand
     {
-        private readonly BlockingCollection<ICommand> _inbox;
-        private readonly IGameScheduler _scheduler;
         private readonly ServerThreadState _state;
-        private bool _inboxTurn;
+        private IThreadLoopState _loopState;
 
         public ServerThreadLoopCommand(BlockingCollection<ICommand> inbox, IGameScheduler scheduler, ServerThreadState state)
         {
-            _inbox = inbox ?? throw new ArgumentNullException(nameof(inbox));
-            _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
+            ArgumentNullException.ThrowIfNull(inbox);
+            ArgumentNullException.ThrowIfNull(scheduler);
             _state = state ?? throw new ArgumentNullException(nameof(state));
+            _loopState = ThreadLoopStateFactory.Create(inbox, scheduler, _state);
         }
 
         public void Execute()
@@ -24,7 +23,9 @@ namespace SpaceBattle.Lib
                 ICommand command;
                 try
                 {
-                    command = Next();
+                    var current = _loopState;
+                    _loopState = current.Advance();
+                    command = current.Next();
                 }
                 catch (OperationCanceledException)
                 {
@@ -40,25 +41,6 @@ namespace SpaceBattle.Lib
                     Ioc.Resolve<ICommand>("Exception.Handle", command, exception).Execute();
                 }
             }
-        }
-
-        private ICommand Next()
-        {
-            _inboxTurn = !_inboxTurn;
-
-            if (!_scheduler.HasReady)
-            {
-                return _inbox.Take(_state.HardStopToken);
-            }
-
-            if (_inboxTurn && _inbox.TryTake(out var message))
-            {
-                return message;
-            }
-
-            _scheduler.TryTakeReady(out var game);
-
-            return game!;
         }
     }
 }

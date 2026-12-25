@@ -5,6 +5,13 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class GameReceiverRegistry : IGameReceiverRegistry
     {
+        private static readonly Dictionary<bool, Func<Dictionary<string, IGameCommandSending>, string, bool>> ConditionalRemoveActions =
+            new Dictionary<bool, Func<Dictionary<string, IGameCommandSending>, string, bool>>
+            {
+                [false] = static (_, _) => false,
+                [true] = static (targets, gameId) => targets.Remove(gameId),
+            };
+
         private readonly Dictionary<string, IGameCommandSending> _targets =
             new Dictionary<string, IGameCommandSending>(StringComparer.Ordinal);
 
@@ -23,13 +30,8 @@ namespace SpaceBattle.Server.Api
             ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
             ArgumentNullException.ThrowIfNull(expected);
 
-            if (!_targets.TryGetValue(gameId, out var current) || !ReferenceEquals(current, expected))
-            {
-                return false;
-            }
-
-            _targets.Remove(gameId);
-            return true;
+            var matches = _targets.TryGetValue(gameId, out var current) && ReferenceEquals(current, expected);
+            return ConditionalRemoveActions[matches](_targets, gameId);
         }
 
         public bool TryGet(string gameId, [MaybeNullWhen(false)] out IGameCommandSending target)

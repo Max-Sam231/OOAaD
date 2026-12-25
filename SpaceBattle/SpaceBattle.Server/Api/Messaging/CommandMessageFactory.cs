@@ -8,6 +8,39 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class CommandMessageFactory : ICommandMessageDecoding
     {
+        private delegate bool DecodeResultResolver(
+            CommandDescription? parsed,
+            [MaybeNullWhen(false)] out CommandDescription message,
+            out string errorCode);
+
+        private static readonly Dictionary<bool, DecodeResultResolver> DecodeResults =
+            new Dictionary<bool, DecodeResultResolver>
+            {
+                [false] = ResolveInvalidMessage,
+                [true] = ResolveValidMessage,
+            };
+
+        private static readonly Dictionary<bool, Func<CommandDescription, SnapshotValueCodecs, CommandArguments?>> ArgumentDecoders =
+            new Dictionary<bool, Func<CommandDescription, SnapshotValueCodecs, CommandArguments?>>
+            {
+                [false] = static (_, _) => null,
+                [true] = DecodeNonEmptyArguments,
+            };
+
+        private static readonly Dictionary<bool, Action<Utf8JsonWriter, string?>> WinnerWriters =
+            new Dictionary<bool, Action<Utf8JsonWriter, string?>>
+            {
+                [false] = static (writer, _) => writer.WriteNull("winner"),
+                [true] = static (writer, winner) => writer.WriteString("winner", winner),
+            };
+
+        private static readonly Dictionary<bool, Action<Utf8JsonWriter, string, Dictionary<string, JsonElement>>> PropertyWriters =
+            new Dictionary<bool, Action<Utf8JsonWriter, string, Dictionary<string, JsonElement>>>
+            {
+                [false] = static (_, _, _) => { },
+                [true] = WriteEncodedProperty,
+            };
+
         public bool TryDecode(
             ReadOnlySpan<byte> utf8Json,
             [MaybeNullWhen(false)] out CommandDescription message,
@@ -25,18 +58,10 @@ namespace SpaceBattle.Server.Api
                 return false;
             }
 
-            if (parsed == null
-                || string.IsNullOrWhiteSpace(parsed.GameId)
-                || string.IsNullOrWhiteSpace(parsed.Type))
-            {
-                message = null;
-                errorCode = "invalid_message";
-                return false;
-            }
-
-            message = parsed;
-            errorCode = string.Empty;
-            return true;
+            var isValid = parsed != null
+                && !string.IsNullOrWhiteSpace(parsed.GameId)
+                && !string.IsNullOrWhiteSpace(parsed.Type);
+            return DecodeResults[isValid](parsed, out message, out errorCode);
         }
 
         public ReadOnlyMemory<byte> EncodeError(string code, string gameId, string message)
@@ -62,18 +87,53 @@ namespace SpaceBattle.Server.Api
             ArgumentNullException.ThrowIfNull(description);
             ArgumentNullException.ThrowIfNull(codecs);
 
-            if (description.Args == null || description.Args.Count == 0)
-            {
-                return null;
-            }
+            return ArgumentDecoders[description.Args is { Count: > 0 }](description, codecs);
+        }
 
-            var decoded = new Dictionary<string, object>(description.Args.Count, StringComparer.Ordinal);
+        private static bool ResolveInvalidMessage(
+            CommandDescription? parsed,
+            [MaybeNullWhen(false)] out CommandDescription message,
+            out string errorCode)
+        {
+            message = null;
+            errorCode = "invalid_message";
+            return false;
+        }
+
+        private static bool ResolveValidMessage(
+            CommandDescription? parsed,
+            [MaybeNullWhen(false)] out CommandDescription message,
+            out string errorCode)
+        {
+            message = parsed!;
+            errorCode = string.Empty;
+            return true;
+        }
+
+        private static CommandArguments DecodeNonEmptyArguments(
+            CommandDescription description,
+            SnapshotValueCodecs codecs)
+        {
+            var decoded = new Dictionary<string, object>(description.Args!.Count, StringComparer.Ordinal);
             foreach (var pair in description.Args)
             {
                 decoded[pair.Key] = codecs.Read(pair.Value);
             }
 
             return new CommandArguments(decoded);
+        }
+
+        private static void WriteEncodedProperty(
+            Utf8JsonWriter writer,
+            string key,
+            Dictionary<string, JsonElement> encoded)
+        {
+            writer.WriteStartObject(key);
+            writer.WritePropertyName("type");
+            encoded["type"].WriteTo(writer);
+            writer.WritePropertyName("value");
+            encoded["value"].WriteTo(writer);
+            writer.WriteEndObject();
         }
 
         public static ReadOnlyMemory<byte> EncodeTickState(
@@ -97,14 +157,7 @@ namespace SpaceBattle.Server.Api
                 writer.WriteString("game_id", gameId);
                 writer.WriteNumber("step", step);
                 writer.WriteString("status", status);
-                if (winner == null)
-                {
-                    writer.WriteNull("winner");
-                }
-                else
-                {
-                    writer.WriteString("winner", winner);
-                }
+                WinnerWriters[winner != null](writer, winner);
 
                 writer.WriteStartObject("objects");
                 foreach (var id in idSource.Ids)
@@ -113,15 +166,7 @@ namespace SpaceBattle.Server.Api
                     writer.WriteStartObject(id.ToString(CultureInfo.InvariantCulture));
                     foreach (var property in item)
                     {
-                        if (codecs.TryWrite(property.Value, out var encoded))
-                        {
-                            writer.WriteStartObject(property.Key);
-                            writer.WritePropertyName("type");
-                            encoded["type"].WriteTo(writer);
-                            writer.WritePropertyName("value");
-                            encoded["value"].WriteTo(writer);
-                            writer.WriteEndObject();
-                        }
+                        PropertyWriters[codecs.TryWrite(property.Value, out var encoded)](writer, property.Key, encoded!);
                     }
 
                     writer.WriteEndObject();

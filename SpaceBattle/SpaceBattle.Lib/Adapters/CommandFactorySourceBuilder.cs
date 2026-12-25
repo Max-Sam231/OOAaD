@@ -4,30 +4,28 @@ namespace SpaceBattle.Lib
 {
     public class CommandFactorySourceBuilder
     {
+        private static readonly Dictionary<bool, Action<Func<string>>> ThrowIfTrue = new()
+        {
+            [false] = static _ => { },
+            [true] = static messageFactory => throw new ArgumentException(messageFactory(), "commandType"),
+        };
+
+        private static readonly (Func<Type, bool> IsInvalid, Func<Type, string> Message)[] ValidationRules =
+        [
+            (static type => !typeof(ICommand).IsAssignableFrom(type), static type => $"{type.FullName} does not implement ICommand."),
+            (static type => type.GetConstructors().Length != 1, static type => $"{type.FullName} must have exactly one public constructor."),
+            (static type => type.GetConstructors()[0].GetParameters().Length != 1, static type => $"The constructor of {type.FullName} must take exactly one interface parameter."),
+            (static type => !type.GetConstructors()[0].GetParameters()[0].ParameterType.IsInterface, static type => $"The constructor of {type.FullName} must take exactly one interface parameter."),
+        ];
+
         public string Build(Type commandType)
         {
-            if (!typeof(ICommand).IsAssignableFrom(commandType))
+            foreach (var rule in ValidationRules)
             {
-                throw new ArgumentException($"{commandType.FullName} does not implement ICommand.", nameof(commandType));
+                ThrowIfTrue[rule.IsInvalid(commandType)](() => rule.Message(commandType));
             }
 
-            var constructors = commandType.GetConstructors();
-
-            if (constructors.Length != 1)
-            {
-                throw new ArgumentException($"{commandType.FullName} must have exactly one public constructor.", nameof(commandType));
-            }
-
-            var parameters = constructors[0].GetParameters();
-
-            if (parameters.Length != 1 || !parameters[0].ParameterType.IsInterface)
-            {
-                throw new ArgumentException(
-                    $"The constructor of {commandType.FullName} must take exactly one interface parameter.",
-                    nameof(commandType));
-            }
-
-            var interfaceType = parameters[0].ParameterType;
+            var interfaceType = commandType.GetConstructors()[0].GetParameters()[0].ParameterType;
 
             return Ioc.Resolve<string>("Adapters.Template.CommandFactory")
                 .Replace("{{FactoryName}}", commandType.Name + "Factory")

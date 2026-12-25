@@ -6,6 +6,20 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class GameRouter : IGameRouter
     {
+        private static readonly Dictionary<bool, MessageRoutingStatus> EnqueueStatuses =
+            new Dictionary<bool, MessageRoutingStatus>
+            {
+                [false] = MessageRoutingStatus.QueueFull,
+                [true] = MessageRoutingStatus.Accepted,
+            };
+
+        private static readonly Dictionary<bool, Func<IGameEndpointRoute, CommandDescription, MessageRoutingStatus>> RouteActions =
+            new Dictionary<bool, Func<IGameEndpointRoute, CommandDescription, MessageRoutingStatus>>
+            {
+                [false] = static (_, _) => MessageRoutingStatus.GameNotFound,
+                [true] = static (route, message) => EnqueueStatuses[route.TryRoute(message)],
+            };
+
         private readonly ConcurrentDictionary<string, IGameEndpointRoute> _routes =
             new ConcurrentDictionary<string, IGameEndpointRoute>(StringComparer.Ordinal);
 
@@ -13,12 +27,8 @@ namespace SpaceBattle.Server.Api
         {
             ArgumentNullException.ThrowIfNull(message);
 
-            if (!_routes.TryGetValue(message.GameId, out var route))
-            {
-                return MessageRoutingStatus.GameNotFound;
-            }
-
-            return route.TryRoute(message) ? MessageRoutingStatus.Accepted : MessageRoutingStatus.QueueFull;
+            var found = _routes.TryGetValue(message.GameId, out var route);
+            return RouteActions[found](route!, message);
         }
 
         public void Register(string gameId, IGameEndpointRoute route)

@@ -2,6 +2,13 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class CommandArguments
     {
+        private static readonly Dictionary<bool, Func<string, object?, object>> ValueResolvers =
+            new Dictionary<bool, Func<string, object?, object>>
+            {
+                [false] = static (key, _) => throw new KeyNotFoundException($"Command argument '{key}' was not found."),
+                [true] = static (_, value) => value!,
+            };
+
         private readonly IReadOnlyDictionary<string, object> _values;
 
         public CommandArguments(IReadOnlyDictionary<string, object> values)
@@ -26,12 +33,8 @@ namespace SpaceBattle.Server.Api
         {
             ArgumentNullException.ThrowIfNull(key);
 
-            if (!_values.TryGetValue(key, out var value))
-            {
-                throw new KeyNotFoundException($"Command argument '{key}' was not found.");
-            }
-
-            return (T)value;
+            var found = _values.TryGetValue(key, out var value);
+            return (T)ValueResolvers[found](key, value);
         }
     }
 }

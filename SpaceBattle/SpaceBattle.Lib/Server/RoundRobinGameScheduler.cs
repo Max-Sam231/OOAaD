@@ -5,6 +5,20 @@ namespace SpaceBattle.Lib
 {
     public class RoundRobinGameScheduler : IGameScheduler
     {
+        private static readonly Dictionary<bool, Action<Queue<ICommand>, ICommand>> EnqueueStrategies =
+            new Dictionary<bool, Action<Queue<ICommand>, ICommand>>
+            {
+                [true] = (order, game) => order.Enqueue(game),
+                [false] = (_, _) => { },
+            };
+
+        private static readonly Dictionary<bool, Action<HashSet<ICommand>, ICommand?>> RemoveStrategies =
+            new Dictionary<bool, Action<HashSet<ICommand>, ICommand?>>
+            {
+                [true] = (ready, game) => ready.Remove(game!),
+                [false] = (_, _) => { },
+            };
+
         private readonly Queue<ICommand> _order = new Queue<ICommand>();
         private readonly HashSet<ICommand> _ready = new HashSet<ICommand>();
 
@@ -12,22 +26,15 @@ namespace SpaceBattle.Lib
 
         public void MakeReady(ICommand game)
         {
-            if (_ready.Add(game))
-            {
-                _order.Enqueue(game);
-            }
+            EnqueueStrategies[_ready.Add(game)](_order, game);
         }
 
         public bool TryTakeReady([MaybeNullWhen(false)] out ICommand game)
         {
-            if (!_order.TryDequeue(out game))
-            {
-                return false;
-            }
+            var dequeued = _order.TryDequeue(out game);
+            RemoveStrategies[dequeued](_ready, game);
 
-            _ready.Remove(game);
-
-            return true;
+            return dequeued;
         }
     }
 }

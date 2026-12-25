@@ -5,6 +5,28 @@ namespace SpaceBattle.Lib
 {
     public sealed class GameBaseScopeBuilder
     {
+        private static readonly Dictionary<bool, Action<object, IReadOnlyList<ICommand>>> RegistrationStrategies = new()
+        {
+            [false] = static (_, _) => { },
+            [true] = static (baseScope, registrationCommands) =>
+            {
+                var dict = (IDictionary<string, Func<object[], object>>)baseScope;
+                dict["IoC.Register"] = args => new DelegatingCommand(
+                    () => dict[(string)args[0]] = (Func<object[], object>)args[1]);
+                try
+                {
+                    foreach (var command in registrationCommands)
+                    {
+                        command.Execute();
+                    }
+                }
+                finally
+                {
+                    dict.Remove("IoC.Register");
+                }
+            },
+        };
+
         public object Build(
             object rootScope,
             ICommand baseInitializer,
@@ -40,24 +62,7 @@ namespace SpaceBattle.Lib
                     new RegisterIoCDependencyAdapterFactory(catalog).Execute();
                     new RegisterIoCDependencyCommandFactory(catalog).Execute();
                     baseInitializer.Execute();
-
-                    if (registrationCommands.Count > 0)
-                    {
-                        var dict = (IDictionary<string, Func<object[], object>>)baseScope;
-                        dict["IoC.Register"] = args => new DelegatingCommand(
-                            () => dict[(string)args[0]] = (Func<object[], object>)args[1]);
-                        try
-                        {
-                            foreach (var command in registrationCommands)
-                            {
-                                command.Execute();
-                            }
-                        }
-                        finally
-                        {
-                            dict.Remove("IoC.Register");
-                        }
-                    }
+                    RegistrationStrategies[registrationCommands.Count > 0](baseScope, registrationCommands);
                 })).Execute();
 
             return baseScope;

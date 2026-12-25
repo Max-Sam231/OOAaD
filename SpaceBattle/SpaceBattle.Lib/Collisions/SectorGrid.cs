@@ -4,6 +4,50 @@ namespace SpaceBattle.Lib
     {
         private static readonly HashSet<int> EmptyBucket = new HashSet<int>();
 
+        private static readonly Dictionary<bool, Action<SectorGrid, int, (int Sx, int Sy)>> RemoveExistingActions =
+            new Dictionary<bool, Action<SectorGrid, int, (int Sx, int Sy)>>
+            {
+                [false] = static (_, _, _) => { },
+                [true] = static (grid, objectId, previous) =>
+                {
+                    grid._txState.RecordUndo(objectId, () => grid.ApplySector(objectId, previous));
+                    grid.ApplyRemove(objectId, previous);
+                },
+            };
+
+        private static readonly Dictionary<bool, Func<SectorGrid, int, (int Sx, int Sy), IReadOnlyList<int>>> NeighborResolvers =
+            new Dictionary<bool, Func<SectorGrid, int, (int Sx, int Sy), IReadOnlyList<int>>>
+            {
+                [false] = static (_, _, _) => Array.Empty<int>(),
+                [true] = static (grid, objectId, center) => grid.CollectNeighbors(objectId, center),
+            };
+
+        private static readonly Dictionary<bool, Func<Dictionary<(int Sx, int Sy), HashSet<int>>, (int Sx, int Sy), HashSet<int>?, HashSet<int>>> BucketResolvers =
+            new Dictionary<bool, Func<Dictionary<(int Sx, int Sy), HashSet<int>>, (int Sx, int Sy), HashSet<int>?, HashSet<int>>>
+            {
+                [false] = static (buckets, sector, _) =>
+                {
+                    var created = new HashSet<int>();
+                    buckets[sector] = created;
+                    return created;
+                },
+                [true] = static (_, _, existing) => existing!,
+            };
+
+        private static readonly Dictionary<bool, Action<SectorGrid, int, (int Sx, int Sy)>> RemoveIfPresentActions =
+            new Dictionary<bool, Action<SectorGrid, int, (int Sx, int Sy)>>
+            {
+                [false] = static (_, _, _) => { },
+                [true] = static (grid, objectId, current) => grid.ApplyRemove(objectId, current),
+            };
+
+        private static readonly Dictionary<bool, Action<Dictionary<(int Sx, int Sy), HashSet<int>>, (int Sx, int Sy)>> EmptyBucketCleanupActions =
+            new Dictionary<bool, Action<Dictionary<(int Sx, int Sy), HashSet<int>>, (int Sx, int Sy)>>
+            {
+                [false] = static (_, _) => { },
+                [true] = static (buckets, sector) => buckets.Remove(sector),
+            };
+
         private readonly int _sectorSize;
         private readonly Dictionary<int, (int Sx, int Sy)> _objectSectors = new Dictionary<int, (int Sx, int Sy)>();
         private readonly Dictionary<(int Sx, int Sy), HashSet<int>> _buckets = new Dictionary<(int Sx, int Sy), HashSet<int>>();
@@ -32,13 +76,8 @@ namespace SpaceBattle.Lib
 
         public void RemoveObject(int objectId)
         {
-            if (!_objectSectors.TryGetValue(objectId, out var previous))
-            {
-                return;
-            }
-
-            _txState.RecordUndo(objectId, () => ApplySector(objectId, previous));
-            ApplyRemove(objectId, previous);
+            var found = _objectSectors.TryGetValue(objectId, out var previous);
+            RemoveExistingActions[found](this, objectId, previous);
         }
 
         public void Clear()
@@ -55,11 +94,12 @@ namespace SpaceBattle.Lib
 
         public IReadOnlyList<int> GetNeighborIds(int objectId)
         {
-            if (!_objectSectors.TryGetValue(objectId, out var center))
-            {
-                return Array.Empty<int>();
-            }
+            var found = _objectSectors.TryGetValue(objectId, out var center);
+            return NeighborResolvers[found](this, objectId, center);
+        }
 
+        private List<int> CollectNeighbors(int objectId, (int Sx, int Sy) center)
+        {
             var neighbors = new List<int>();
             for (var dx = -1; dx <= 1; dx++)
             {
@@ -102,21 +142,15 @@ namespace SpaceBattle.Lib
         {
             RemoveIfPresent(objectId);
             _objectSectors[objectId] = sector;
-            if (!_buckets.TryGetValue(sector, out var bucket))
-            {
-                bucket = new HashSet<int>();
-                _buckets[sector] = bucket;
-            }
-
+            var found = _buckets.TryGetValue(sector, out var existing);
+            var bucket = BucketResolvers[found](_buckets, sector, existing);
             bucket.Add(objectId);
         }
 
         private void RemoveIfPresent(int objectId)
         {
-            if (_objectSectors.TryGetValue(objectId, out var current))
-            {
-                ApplyRemove(objectId, current);
-            }
+            var found = _objectSectors.TryGetValue(objectId, out var current);
+            RemoveIfPresentActions[found](this, objectId, current);
         }
 
         private void ApplyRemove(int objectId, (int Sx, int Sy) sector)
@@ -129,10 +163,7 @@ namespace SpaceBattle.Lib
         {
             var bucket = _buckets[sector];
             bucket.Remove(objectId);
-            if (bucket.Count == 0)
-            {
-                _buckets.Remove(sector);
-            }
+            EmptyBucketCleanupActions[bucket.Count == 0](_buckets, sector);
         }
     }
 }

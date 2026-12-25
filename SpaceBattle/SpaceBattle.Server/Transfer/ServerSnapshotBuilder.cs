@@ -7,6 +7,40 @@ namespace SpaceBattle.Server
 {
     public sealed class ServerRuntimeState
     {
+        private static readonly Dictionary<bool, Func<ServerRuntimeState, ServerThread, int, int>> ThreadTrackers =
+            new Dictionary<bool, Func<ServerRuntimeState, ServerThread, int, int>>
+            {
+                [true] = static (_, _, existing) => existing,
+                [false] = static (state, thread, _) =>
+                {
+                    var index = state.Threads.Count;
+                    state.Threads.Add(thread);
+                    state.Registries.Add(new GameReceiverRegistry());
+                    return index;
+                },
+            };
+
+        private static readonly Dictionary<bool, Action<ServerRuntimeState, TransferableGame, int, IGameRouter?>> RoutePublishers =
+            new Dictionary<bool, Action<ServerRuntimeState, TransferableGame, int, IGameRouter?>>
+            {
+                [false] = static (_, _, _, _) => { },
+                [true] = static (state, game, threadIndex, router) =>
+                {
+                    var registry = state.GetRegistry(threadIndex);
+                    var route = new ThreadGameEndpointRoute(
+                        game.Thread.TryReceive,
+                        msg => new DeliverMessageCommand(registry, msg));
+                    router!.Register(game.GameId, route);
+                },
+            };
+
+        private static readonly Dictionary<bool, Action<ServerThread>> ThreadStopStrategies =
+            new Dictionary<bool, Action<ServerThread>>
+            {
+                [true] = static thread => thread.State.RequestHardStop(),
+                [false] = static thread => thread.TryReceive(new SoftStopServerThreadCommand(thread.State)),
+            };
+
         private readonly object _sync = new object();
 
         public List<ServerThread> Threads { get; } = new List<ServerThread>();
@@ -29,15 +63,7 @@ namespace SpaceBattle.Server
             lock (_sync)
             {
                 var existing = Threads.IndexOf(thread);
-                if (existing >= 0)
-                {
-                    return existing;
-                }
-
-                var index = Threads.Count;
-                Threads.Add(thread);
-                Registries.Add(new GameReceiverRegistry());
-                return index;
+                return ThreadTrackers[existing >= 0](this, thread, existing);
             }
         }
 
@@ -58,14 +84,7 @@ namespace SpaceBattle.Server
         public void PublishRoute(TransferableGame game, int threadIndex, IGameRouter? router)
         {
             Games[game.GameId] = (game, threadIndex);
-            if (router != null)
-            {
-                var registry = GetRegistry(threadIndex);
-                var route = new ThreadGameEndpointRoute(
-                    game.Thread.TryReceive,
-                    msg => new DeliverMessageCommand(registry, msg));
-                router.Register(game.GameId, route);
-            }
+            RoutePublishers[router != null](this, game, threadIndex, router);
         }
 
         public void ResetForRestore()
@@ -89,17 +108,11 @@ namespace SpaceBattle.Server
         public void StopAllThreads(bool hard)
         {
             var snapshot = GetThreadsSnapshot();
+            var stop = ThreadStopStrategies[hard];
 
             for (var i = 0; i < snapshot.Length; i++)
             {
-                if (hard)
-                {
-                    snapshot[i].State.RequestHardStop();
-                }
-                else
-                {
-                    snapshot[i].TryReceive(new SoftStopServerThreadCommand(snapshot[i].State));
-                }
+                stop(snapshot[i]);
             }
 
             for (var i = 0; i < snapshot.Length; i++)
@@ -119,6 +132,28 @@ namespace SpaceBattle.Server
 
     public static class ServerSnapshotBuilder
     {
+        private static readonly Dictionary<bool, Action<string>> TimeoutGuards =
+            new Dictionary<bool, Action<string>>
+            {
+                [false] = static _ => { },
+                [true] = static message =>
+                {
+                    Ioc.Resolve<ICommand>("Server.Ingress.Paused", false).Execute();
+                    throw new TimeoutException(message);
+                },
+            };
+
+        private static readonly Dictionary<bool, Action<object, string>> RulesParseActions =
+            new Dictionary<bool, Action<object, string>>
+            {
+                [false] = static (_, _) => { },
+                [true] = static (scope, rulesConfig) =>
+                    new InSeparateScopeCommand(
+                        scope,
+                        new DelegatingCommand(() => Ioc.Resolve<GameRulesConfig>("Game.Rules.Parse", rulesConfig)))
+                        .Execute(),
+            };
+
         public static ServerSnapshot Build(ServerRuntimeState runtime)
         {
             var gameToThreadMap = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -165,12 +200,8 @@ namespace SpaceBattle.Server
             var deadline = DateTime.UtcNow.Add(runtime.ProxyDrainTimeout);
             while (!AreAllProxiesDrained(threads))
             {
-                if (DateTime.UtcNow >= deadline)
-                {
-                    Ioc.Resolve<ICommand>("Server.Ingress.Paused", false).Execute();
-                    throw new TimeoutException("Timed out waiting for active GameProxy instances to drain.");
-                }
-
+                TimeoutGuards[DateTime.UtcNow >= deadline](
+                    "Timed out waiting for active GameProxy instances to drain.");
                 Thread.Sleep(5);
             }
 
@@ -181,11 +212,8 @@ namespace SpaceBattle.Server
 
             for (var i = 0; i < threads.Length; i++)
             {
-                if (!threads[i].Join(runtime.ThreadJoinTimeout))
-                {
-                    Ioc.Resolve<ICommand>("Server.Ingress.Paused", false).Execute();
-                    throw new TimeoutException("Timed out waiting for ServerThread to quiesce.");
-                }
+                TimeoutGuards[!threads[i].Join(runtime.ThreadJoinTimeout)](
+                    "Timed out waiting for ServerThread to quiesce.");
             }
 
             var snapshot = Build(runtime);
@@ -204,20 +232,12 @@ namespace SpaceBattle.Server
             for (var i = 0; i < snapshot.Games.Count; i++)
             {
                 var gameSnapshot = snapshot.Games[i].Snapshot;
-                if (runtime.SupportedRulesVersions.Count > 0
-                    && !runtime.SupportedRulesVersions.Contains(gameSnapshot.RulesVersion))
-                {
-                    throw new InvalidOperationException(
-                        $"Unsupported rules_version '{gameSnapshot.RulesVersion}'.");
-                }
+                SnapshotValidationPolicy.Ensure(
+                    runtime.SupportedRulesVersions.Count == 0
+                    || runtime.SupportedRulesVersions.Contains(gameSnapshot.RulesVersion),
+                    $"Unsupported rules_version '{gameSnapshot.RulesVersion}'.");
 
-                if (gameSnapshot.RulesConfig.Length > 0)
-                {
-                    new InSeparateScopeCommand(
-                        holder.Current,
-                        new DelegatingCommand(() => Ioc.Resolve<GameRulesConfig>("Game.Rules.Parse", gameSnapshot.RulesConfig)))
-                        .Execute();
-                }
+                RulesParseActions[gameSnapshot.RulesConfig.Length > 0](holder.Current, gameSnapshot.RulesConfig);
             }
 
             runtime.StopAllThreads(hard: true);
@@ -253,15 +273,7 @@ namespace SpaceBattle.Server
 
         private static bool AreAllProxiesDrained(IReadOnlyList<ServerThread> threads)
         {
-            for (var i = 0; i < threads.Count; i++)
-            {
-                if (threads[i].State.ActiveProxies > 0)
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            return threads.All(thread => thread.State.ActiveProxies == 0);
         }
     }
 }

@@ -6,6 +6,17 @@ namespace SpaceBattle.Server.Api.Controllers
     [Route("ws")]
     public sealed class WebSocketController : ControllerBase
     {
+        private static readonly Dictionary<bool, Func<WebSocketController, string?, Task>> ConnectActions =
+            new Dictionary<bool, Func<WebSocketController, string?, Task>>
+            {
+                [false] = static (controller, _) =>
+                {
+                    controller.HttpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return Task.CompletedTask;
+                },
+                [true] = static (controller, gameId) => controller.AcceptAndRunAsync(gameId),
+            };
+
         private readonly ServerRuntimeContext _context;
         private readonly WebSocketSessionFactory _sessionFactory;
 
@@ -16,37 +27,23 @@ namespace SpaceBattle.Server.Api.Controllers
         }
 
         [HttpGet]
-        public async Task Connect([FromQuery] string? gameId)
+        public Task Connect([FromQuery] string? gameId)
         {
-            if (!HttpContext.WebSockets.IsWebSocketRequest)
-            {
-                HttpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
-                return;
-            }
+            return ConnectActions[HttpContext.WebSockets.IsWebSocketRequest](this, gameId);
+        }
 
+        private async Task AcceptAndRunAsync(string? gameId)
+        {
             var socket = await HttpContext.WebSockets.AcceptWebSocketAsync();
             try
             {
                 var (sender, loop) = _sessionFactory.Create();
                 var normalizedGameId = gameId ?? string.Empty;
                 var connectionId = Guid.NewGuid().ToString("N");
-                var hasGameId = !string.IsNullOrWhiteSpace(normalizedGameId);
+                var subscription = WebSocketSubscriptionPolicyFactory.ForGameId(normalizedGameId);
+                var detach = subscription.Attach(_context.Connections, normalizedGameId, connectionId, sender);
 
-                if (hasGameId)
-                {
-                    _context.Connections.Subscribe(normalizedGameId, connectionId, sender);
-                }
-
-                await loop.RunAsync(
-                    socket,
-                    () =>
-                    {
-                        if (hasGameId)
-                        {
-                            _context.Connections.Unsubscribe(normalizedGameId, connectionId);
-                        }
-                    },
-                    HttpContext.RequestAborted);
+                await loop.RunAsync(socket, detach, HttpContext.RequestAborted);
             }
             finally
             {

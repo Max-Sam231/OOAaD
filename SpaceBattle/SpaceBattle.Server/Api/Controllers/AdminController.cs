@@ -6,6 +6,17 @@ namespace SpaceBattle.Server.Api.Controllers
     [Route("admin")]
     public sealed class AdminController : ControllerBase
     {
+        private static readonly Dictionary<bool, Func<AdminController, string?, IActionResult>> HotReloadActions =
+            new Dictionary<bool, Func<AdminController, string?, IActionResult>>
+            {
+                [false] = static (controller, _) => controller.BadRequest(),
+                [true] = static (controller, pluginsDir) =>
+                {
+                    controller._context.ExecuteHotReload(pluginsDir!);
+                    return controller.Content("{\"status\":\"reloaded\"}", "application/json");
+                },
+            };
+
         private readonly ServerRuntimeContext _context;
         private readonly IHostApplicationLifetime _lifetime;
 
@@ -27,13 +38,7 @@ namespace SpaceBattle.Server.Api.Controllers
         [HttpPost("hot-reload")]
         public IActionResult HotReload([FromQuery] string? pluginsDir)
         {
-            if (string.IsNullOrWhiteSpace(pluginsDir))
-            {
-                return BadRequest();
-            }
-
-            _context.ExecuteHotReload(pluginsDir);
-            return Content("{\"status\":\"reloaded\"}", "application/json");
+            return HotReloadActions[!string.IsNullOrWhiteSpace(pluginsDir)](this, pluginsDir);
         }
     }
 }

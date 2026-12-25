@@ -6,6 +6,58 @@ namespace SpaceBattle.Server
 {
     public class RegisterIoCDependencyTransferableGame : ICommand
     {
+        private static readonly Dictionary<bool, Action<ServerRuntimeState, ServerThread, TransferableGame, int>> BindRegistryActions =
+            new Dictionary<bool, Action<ServerRuntimeState, ServerThread, TransferableGame, int>>
+            {
+                [true] = static (runtime, thread, created, threadIndex) =>
+                    GameProxyFactory.RunOnThreadAndWait(thread, () => runtime.BindRegistryOnThread(created, threadIndex)),
+                [false] = static (runtime, _, created, threadIndex) =>
+                    runtime.BindRegistryOnThread(created, threadIndex),
+            };
+
+        private static readonly Dictionary<bool, Action> RestoreActivationChecks =
+            new Dictionary<bool, Action>
+            {
+                [true] = static () => { },
+                [false] = static () => throw new InvalidOperationException("Target ServerThread inbox is full during Game.Restore."),
+            };
+
+        private static readonly Dictionary<bool, Action<ServerThread, ICommand>> ScheduleTurnActions =
+            new Dictionary<bool, Action<ServerThread, ICommand>>
+            {
+                [true] = static (thread, turn) => thread.Scheduler.MakeReady(turn),
+                [false] = static (_, _) => { },
+            };
+
+        private static readonly Dictionary<bool, Func<CommandDescription, CommandDescription>> EnsureIdActions =
+            new Dictionary<bool, Func<CommandDescription, CommandDescription>>
+            {
+                [true] = static description => description,
+                [false] = static description => new CommandDescription
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    GameId = description.GameId,
+                    PlayerId = description.PlayerId,
+                    Type = description.Type,
+                    GameItemId = description.GameItemId,
+                    Step = description.Step,
+                    Args = description.Args,
+                },
+            };
+
+        private static readonly Dictionary<bool, Action<CommandDescription>> JournaledDispatchActions =
+            new Dictionary<bool, Action<CommandDescription>>
+            {
+                [true] = static description =>
+                    Ioc.Resolve<ICommand>("Commands.InterpretMessage", description).Execute(),
+                [false] = static description =>
+                {
+                    var item = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly")
+                        .Get(description.GameItemId);
+                    Ioc.Resolve<ICommand>(description.Type, item).Execute();
+                },
+            };
+
         public static void RegisterQuarantineDefaults()
         {
             RegisterQuarantineDefaults(TimeSpan.FromMilliseconds(200));
@@ -55,14 +107,7 @@ namespace SpaceBattle.Server
                 var router = ResolveOptionalRouter(hostScope);
                 var created = CreateInternal(hostScope, runtime, router, thread, snapshot, restoring: false);
                 var threadIndex = runtime.EnsureThreadTracked(thread);
-                if (thread.IsRunning)
-                {
-                    GameProxyFactory.RunOnThreadAndWait(thread, () => runtime.BindRegistryOnThread(created, threadIndex));
-                }
-                else
-                {
-                    runtime.BindRegistryOnThread(created, threadIndex);
-                }
+                BindRegistryActions[thread.IsRunning](runtime, thread, created, threadIndex);
 
                 runtime.PublishRoute(created, threadIndex, router);
                 return created;
@@ -82,10 +127,7 @@ namespace SpaceBattle.Server
                 var targetThread = (ServerThread)args[1];
                 var router = ResolveOptionalRouter(hostScope);
 
-                if (!targetThread.TryReceive(new DelegatingCommand(restored.ActivateOnTargetThread)))
-                {
-                    throw new InvalidOperationException("Target ServerThread inbox is full during Game.Restore.");
-                }
+                RestoreActivationChecks[targetThread.TryReceive(new DelegatingCommand(restored.ActivateOnTargetThread))]();
 
                 var threadIndex = runtime.EnsureThreadTracked(targetThread);
                 runtime.PublishRoute(restored, threadIndex, router);
@@ -167,6 +209,8 @@ namespace SpaceBattle.Server
                 ? proxyFn(Array.Empty<object>())
                 : hostScope;
 
+            var mode = GameInitializationPolicyFactory.GetInitializationMode(restoring);
+            var rulesPolicy = GameInitializationPolicyFactory.GetRulesLoadingPolicy(snapshot.RulesConfig);
             var quantum = new GameQuantumState(snapshot.CommandLimit);
             var rawRepository = new EnumerableGameObjectRepository();
             var journal = new PendingCommandJournal();
@@ -183,7 +227,7 @@ namespace SpaceBattle.Server
             var rulesConfig = snapshot.RulesConfig;
             var seenPlayers = new HashSet<string>(StringComparer.Ordinal);
             var players = new List<string>();
-            var nextEntityId = restoring ? snapshot.NextEntityId : 1;
+            var nextEntityId = mode.GetInitialNextEntityId(snapshot);
 
             for (var i = 0; i < snapshot.Players.Count; i++)
             {
@@ -201,10 +245,7 @@ namespace SpaceBattle.Server
                     transactions = Ioc.Resolve<GameTransactions>("Game.Transactions");
                     new RegisterIoCDependencyGameStep().Execute();
                     stepState = Ioc.Resolve<GameStepState>("Game.Step.State");
-                    if (restoring)
-                    {
-                        stepState.Restore(snapshot.CurrentStep);
-                    }
+                    mode.RestoreStep(stepState, snapshot);
 
                     Register("Game.Actions.Registry", _ => activeActions);
                     new RegisterIoCDependencyGameState(
@@ -213,70 +254,14 @@ namespace SpaceBattle.Server
                         snapshot.IsGameOver,
                         snapshot.WinnerPlayerId).Execute();
 
-                    if (!string.IsNullOrEmpty(rulesConfig))
-                    {
-                        var parsed = Ioc.Resolve<GameRulesConfig>("Game.Rules.Parse", rulesConfig);
-                        Ioc.Resolve<ICommand>("Game.Rules.Apply", parsed).Execute();
-                        rulesVersion = parsed.Version;
-                    }
-                    else
-                    {
-                        Ioc.Resolve<ICommand>("Game.Rules." + snapshot.Rules).Execute();
-                    }
+                    rulesVersion = rulesPolicy.Load(snapshot);
 
                     foreach (var seededId in rawRepository.Ids)
                     {
                         GameSnapshotBuilder.CollectOwner(rawRepository.Get(seededId), seenPlayers, players);
                     }
 
-                    if (restoring)
-                    {
-                        var toRemove = new List<int>();
-                        foreach (var existingId in rawRepository.Ids)
-                        {
-                            if (!snapshot.Items.ContainsKey(existingId))
-                            {
-                                toRemove.Add(existingId);
-                            }
-                        }
-
-                        for (var i = 0; i < toRemove.Count; i++)
-                        {
-                            rawRepository.Remove(toRemove[i]);
-                        }
-
-                        var remainingIds = new HashSet<int>(rawRepository.Ids);
-                        foreach (var pair in snapshot.Items)
-                        {
-                            var restoredProps = GameSnapshotBuilder.ReadItem(pair.Value, codecs);
-                            if (remainingIds.Contains(pair.Key))
-                            {
-                                var merged = new Dictionary<string, object>(StringComparer.Ordinal);
-                                foreach (var existingProp in rawRepository.Get(pair.Key))
-                                {
-                                    if (!codecs.TryWrite(existingProp.Value, out _))
-                                    {
-                                        merged[existingProp.Key] = existingProp.Value;
-                                    }
-                                }
-
-                                foreach (var prop in restoredProps)
-                                {
-                                    merged[prop.Key] = prop.Value;
-                                }
-
-                                rawRepository.Set(
-                                    pair.Key,
-                                    Ioc.Resolve<IDictionary<string, object>>("Game.Item.Create", merged));
-                            }
-                            else
-                            {
-                                rawRepository.Set(
-                                    pair.Key,
-                                    Ioc.Resolve<IDictionary<string, object>>("Game.Item.Create", restoredProps));
-                            }
-                        }
-                    }
+                    mode.RestoreItems(rawRepository, snapshot, codecs);
 
                     foreach (var currentId in rawRepository.Ids)
                     {
@@ -284,81 +269,16 @@ namespace SpaceBattle.Server
                         GameSnapshotBuilder.CollectOwner(rawRepository.Get(currentId), seenPlayers, players);
                     }
 
-                    if (restoring)
-                    {
-                        Ioc.Resolve<ICommand>("Game.State.Reindex", nextEntityId).Execute();
-
-                        for (var i = 0; i < snapshot.ActiveActions.Count; i++)
-                        {
-                            var descriptor = snapshot.ActiveActions[i];
-                            var bridge = Ioc.Resolve<ICommandInjecting>("Commands.CommandInjectable");
-                            var bridgeCommand = (ICommand)bridge;
-                            CommandArguments? decodedArgs = null;
-                            if (descriptor.Args.Count > 0)
-                            {
-                                var argDict = new Dictionary<string, object>(descriptor.Args.Count, StringComparer.Ordinal);
-                                foreach (var argPair in descriptor.Args)
-                                {
-                                    argDict[argPair.Key] = codecs.Read(argPair.Value);
-                                }
-
-                                decodedArgs = new CommandArguments(argDict);
-                            }
-
-                            var repeater = new DelegatingCommand(() =>
-                            {
-                                var readRepo = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly");
-                                var idSource = (IGameObjectIdSource)readRepo;
-                                var exists = false;
-                                foreach (var existingId in idSource.Ids)
-                                {
-                                    if (existingId == descriptor.GameItemId)
-                                    {
-                                        exists = true;
-                                        break;
-                                    }
-                                }
-
-                                if (!exists)
-                                {
-                                    activeActions.Unregister(descriptor.BridgeId);
-                                    return;
-                                }
-
-                                var targetItem = readRepo.Get(descriptor.GameItemId);
-                                try
-                                {
-                                    var actionCmd = decodedArgs == null
-                                        ? Ioc.Resolve<ICommand>(descriptor.ActionType, targetItem)
-                                        : Ioc.Resolve<ICommand>(descriptor.ActionType, targetItem, decodedArgs);
-                                    actionCmd.Execute();
-                                }
-                                catch
-                                {
-                                    activeActions.Unregister(descriptor.BridgeId);
-                                    throw;
-                                }
-
-                                Ioc.Resolve<ICommandReceiver>("Game.Command.Receiver").Receive(bridgeCommand);
-                            });
-
-                            bridge.Inject(repeater);
-                            activeActions.Register(descriptor, bridge);
-                            if (descriptor.PropertyKey.Length > 0 && ExistsInRawRepo(rawRepository, descriptor.GameItemId))
-                            {
-                                rawRepository.Get(descriptor.GameItemId)[descriptor.PropertyKey] = bridge;
-                            }
-
-                            game.Receive(bridgeCommand);
-                        }
-
-                        for (var i = 0; i < snapshot.Commands.Count; i++)
-                        {
-                            var normalized = EnsureId(snapshot.Commands[i]);
-                            journal.Add(normalized);
-                            game.Receive(BuildJournaledCommand(normalized, journal));
-                        }
-                    }
+                    mode.RestoreWork(
+                        snapshot,
+                        nextEntityId,
+                        codecs,
+                        rawRepository,
+                        activeActions,
+                        journal,
+                        game,
+                        EnsureId,
+                        BuildJournaledCommand);
                 })).Execute();
 
             var localSending = new LocalGameCommandSending(
@@ -379,10 +299,7 @@ namespace SpaceBattle.Server
                 var idx = runtime.EnsureThreadTracked(thread);
                 runtime.BindRegistryOnThread(transferable, idx);
                 runtime.PublishRoute(transferable, idx, router);
-                if (hasInitialWork)
-                {
-                    thread.Scheduler.MakeReady(turn);
-                }
+                ScheduleTurnActions[hasInitialWork](thread, turn);
             };
 
             var externalSending = new DelegatingGameCommandSending(desc =>
@@ -417,53 +334,15 @@ namespace SpaceBattle.Server
             return transferable;
         }
 
-        private static bool ExistsInRawRepo(EnumerableGameObjectRepository repository, int id)
-        {
-            foreach (var existingId in repository.Ids)
-            {
-                if (existingId == id)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         private static CommandDescription EnsureId(CommandDescription description)
         {
-            if (!string.IsNullOrEmpty(description.Id))
-            {
-                return description;
-            }
-
-            return new CommandDescription
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                GameId = description.GameId,
-                PlayerId = description.PlayerId,
-                Type = description.Type,
-                GameItemId = description.GameItemId,
-                Step = description.Step,
-                Args = description.Args,
-            };
+            return EnsureIdActions[!string.IsNullOrEmpty(description.Id)](description);
         }
 
         private static ICommand BuildJournaledCommand(CommandDescription description, PendingCommandJournal journal)
         {
             return new JournaledCommand(
-                new DelegatingCommand(() =>
-                {
-                    if (!string.IsNullOrEmpty(description.GameId))
-                    {
-                        Ioc.Resolve<ICommand>("Commands.InterpretMessage", description).Execute();
-                        return;
-                    }
-
-                    var item = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly")
-                        .Get(description.GameItemId);
-                    Ioc.Resolve<ICommand>(description.Type, item).Execute();
-                }),
+                new DelegatingCommand(() => JournaledDispatchActions[!string.IsNullOrEmpty(description.GameId)](description)),
                 journal,
                 description.Id);
         }

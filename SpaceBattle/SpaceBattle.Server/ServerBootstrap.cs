@@ -26,10 +26,8 @@ namespace SpaceBattle.Server
                 ApiRouter.MapRoutes(app);
 
                 await app.StartAsync(ct);
-                if (onStarted != null)
-                {
-                    onStarted(new Uri(app.Urls.First()));
-                }
+                var startedCallback = onStarted ?? NoOp;
+                startedCallback(new Uri(app.Urls.First()));
 
                 await app.WaitForShutdownAsync(ct);
                 await app.StopAsync();
@@ -40,6 +38,10 @@ namespace SpaceBattle.Server
                 await context.ServerRuntime.DisposeRemoteChannelsAsync();
                 await app.DisposeAsync();
             }
+        }
+
+        private static void NoOp(Uri _)
+        {
         }
     }
 }

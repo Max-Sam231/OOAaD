@@ -41,38 +41,16 @@ namespace SpaceBattle.Server
 
         public IReadOnlyList<ICommandInjecting> Drain(int gameItemId)
         {
-            var drained = new List<ICommandInjecting>();
-            for (var i = _entries.Count - 1; i >= 0; i--)
-            {
-                if (_entries[i].Descriptor.GameItemId == gameItemId)
-                {
-                    drained.Add(_entries[i].Injectable);
-                    _entries.RemoveAt(i);
-                }
-            }
-
-            drained.Reverse();
-            return drained;
+            return DrainWhere(descriptor => descriptor.GameItemId == gameItemId);
         }
 
         public IReadOnlyList<ICommandInjecting> Drain(int gameItemId, string propertyKey)
         {
             ArgumentNullException.ThrowIfNull(propertyKey);
 
-            var drained = new List<ICommandInjecting>();
-            for (var i = _entries.Count - 1; i >= 0; i--)
-            {
-                var descriptor = _entries[i].Descriptor;
-                if (descriptor.GameItemId == gameItemId
-                    && string.Equals(descriptor.PropertyKey, propertyKey, StringComparison.Ordinal))
-                {
-                    drained.Add(_entries[i].Injectable);
-                    _entries.RemoveAt(i);
-                }
-            }
-
-            drained.Reverse();
-            return drained;
+            return DrainWhere(descriptor =>
+                descriptor.GameItemId == gameItemId
+                && string.Equals(descriptor.PropertyKey, propertyKey, StringComparison.Ordinal));
         }
 
         public IReadOnlyList<ICommandInjecting> DrainAll()
@@ -84,6 +62,16 @@ namespace SpaceBattle.Server
             }
 
             _entries.Clear();
+            return drained;
+        }
+
+        private IReadOnlyList<ICommandInjecting> DrainWhere(Predicate<ActiveActionDescriptor> match)
+        {
+            var drained = _entries
+                .Where(entry => match(entry.Descriptor))
+                .Select(entry => entry.Injectable)
+                .ToList();
+            _entries.RemoveAll(entry => match(entry.Descriptor));
             return drained;
         }
     }

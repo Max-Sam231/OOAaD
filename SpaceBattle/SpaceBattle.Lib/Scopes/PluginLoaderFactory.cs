@@ -6,14 +6,17 @@ namespace SpaceBattle.Lib
 {
     public sealed class PluginLoaderFactory
     {
+        private static readonly Dictionary<bool, Action<string>> DirectoryGuards = new()
+        {
+            [true] = static _ => { },
+            [false] = static pluginsDirectory =>
+                throw new DirectoryNotFoundException($"Plugins directory '{pluginsDirectory}' does not exist."),
+        };
+
         public PluginBatch Load(string pluginsDirectory)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(pluginsDirectory);
-
-            if (!Directory.Exists(pluginsDirectory))
-            {
-                throw new DirectoryNotFoundException($"Plugins directory '{pluginsDirectory}' does not exist.");
-            }
+            DirectoryGuards[Directory.Exists(pluginsDirectory)](pluginsDirectory);
 
             var loadContext = new AssemblyLoadContext("SpaceBattle.Plugins." + Guid.NewGuid().ToString("N"), isCollectible: true);
             var dllPaths = Directory.GetFiles(pluginsDirectory, "*.dll", SearchOption.TopDirectoryOnly);

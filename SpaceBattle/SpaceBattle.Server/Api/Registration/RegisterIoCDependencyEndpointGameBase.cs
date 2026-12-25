@@ -5,6 +5,18 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class RegisterIoCDependencyEndpointGameBase : ICommand
     {
+        private static readonly Dictionary<bool, IMessageAuthorizationPolicy> AuthorizationPolicies = new()
+        {
+            [true] = new AnonymousAuthorizationPolicy(),
+            [false] = new OwnerAuthorizationPolicy(),
+        };
+
+        private static readonly Dictionary<bool, string> AuthorizationPolicyKeys = new()
+        {
+            [true] = "Game.Message.Authorize.Anonymous",
+            [false] = "Game.Message.Authorize.Owner",
+        };
+
         private readonly IGameConnectionRegistry _connections;
         private readonly Action<ICommand, Exception> _onException;
 
@@ -32,19 +44,17 @@ namespace SpaceBattle.Server.Api
                     && owner is string ownerId
                     ? ownerId
                     : string.Empty);
+            Register("Game.Message.Authorize.Anonymous", _ => AuthorizationPolicies[true]);
+            Register("Game.Message.Authorize.Owner", _ => AuthorizationPolicies[false]);
             Register(
                 "Game.Message.Authorize",
                 args =>
                 {
                     var command = (ICommand)args[0];
                     var message = (CommandDescription)args[1];
-                    if (string.IsNullOrEmpty(message.PlayerId))
-                    {
-                        return command;
-                    }
-
-                    var owner = Ioc.Resolve<string>("Game.Item.Owner", args[2]);
-                    return Ioc.Resolve<ICommand>("Commands.Authorize", command, message.PlayerId, owner);
+                    var policyKey = AuthorizationPolicyKeys[string.IsNullOrEmpty(message.PlayerId)];
+                    var policy = Ioc.Resolve<IMessageAuthorizationPolicy>(policyKey);
+                    return policy.Authorize(command, message, args[2]);
                 });
             Register(
                 "Game.Message.Command",

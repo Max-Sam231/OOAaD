@@ -17,10 +17,9 @@ namespace SpaceBattle.Lib
             Register("Game.Rules.Version", _ => _config.Version);
             Register("Game.Rules.Config", _ => _config.RawJson);
 
-            if (_config.VictoryTarget != null)
-            {
-                Register("Game.Victory.TargetType", _ => _config.VictoryTarget);
-            }
+            RuleGuards.RunWhen(
+                _config.VictoryTarget != null,
+                () => Register("Game.Victory.TargetType", _ => _config.VictoryTarget!));
 
             foreach (var action in _config.Actions)
             {
@@ -31,26 +30,7 @@ namespace SpaceBattle.Lib
                 Register("Macro." + action.Name, args => Ioc.Resolve<ICommand>("Commands.InTransaction", strategy.Resolve(args)));
             }
 
-            if (_config.Templates.Count > 0)
-            {
-                foreach (var template in _config.Templates)
-                {
-                    var properties = template.Value;
-                    Register(
-                        "Game.Entity.Template." + template.Key,
-                        _ => Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs").ReadItem(properties));
-                }
-
-                Register(
-                    "Game.Entity.Template.Resolve",
-                    args =>
-                    {
-                        var entityType = (string)args[0];
-                        return _config.Templates.TryGetValue(entityType, out var properties)
-                            ? Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs").ReadItem(properties)
-                            : new Dictionary<string, object>();
-                    });
-            }
+            RuleGuards.RunWhen(_config.Templates.Count > 0, RegisterTemplates);
 
             foreach (var collision in _config.Collisions)
             {
@@ -58,22 +38,45 @@ namespace SpaceBattle.Lib
                 Register("Game.Collision.Handle." + collision.Key, args => Ioc.Resolve<ICommand>(handlerKey, args));
             }
 
-            if (_config.Entities.Count > 0)
+            RuleGuards.RunWhen(_config.Entities.Count > 0, RegisterEntities);
+        }
+
+        private void RegisterTemplates()
+        {
+            foreach (var template in _config.Templates)
             {
-                var repository = Ioc.Resolve<IWritableGameObjectRepository>("Game.Repository.Writable");
-                var codecs = Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs");
-                var maxId = int.MinValue;
-
-                foreach (var entity in _config.Entities)
-                {
-                    var raw = codecs.ReadItem(entity.Properties);
-                    var item = Ioc.Resolve<IDictionary<string, object>>("Game.Item.Create", raw);
-                    repository.Set(entity.Id, item);
-                    maxId = Math.Max(maxId, entity.Id);
-                }
-
-                Ioc.Resolve<ICommand>("Game.State.Reindex", maxId + 1).Execute();
+                var properties = template.Value;
+                Register(
+                    "Game.Entity.Template." + template.Key,
+                    _ => Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs").ReadItem(properties));
             }
+
+            Register(
+                "Game.Entity.Template.Resolve",
+                args =>
+                {
+                    var entityType = (string)args[0];
+                    return _config.Templates.TryGetValue(entityType, out var properties)
+                        ? Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs").ReadItem(properties)
+                        : new Dictionary<string, object>();
+                });
+        }
+
+        private void RegisterEntities()
+        {
+            var repository = Ioc.Resolve<IWritableGameObjectRepository>("Game.Repository.Writable");
+            var codecs = Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs");
+            var maxId = int.MinValue;
+
+            foreach (var entity in _config.Entities)
+            {
+                var raw = codecs.ReadItem(entity.Properties);
+                var item = Ioc.Resolve<IDictionary<string, object>>("Game.Item.Create", raw);
+                repository.Set(entity.Id, item);
+                maxId = Math.Max(maxId, entity.Id);
+            }
+
+            Ioc.Resolve<ICommand>("Game.State.Reindex", maxId + 1).Execute();
         }
 
         private static void Register(string dependency, Func<object[], object> strategy)

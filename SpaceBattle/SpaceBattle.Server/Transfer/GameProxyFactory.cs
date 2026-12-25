@@ -29,6 +29,77 @@ namespace SpaceBattle.Server
 
     public static class GameProxyFactory
     {
+        private static readonly Dictionary<bool, Action<ServerThread, ICommand, Action<Action>, Action>> QuarantineEnqueueActions =
+            new Dictionary<bool, Action<ServerThread, ICommand, Action<Action>, Action>>
+            {
+                [true] = static (_, _, _, _) => { },
+                [false] = static (_, _, scheduleQuarantine, attemptWake) => scheduleQuarantine(attemptWake),
+            };
+
+        private static readonly Dictionary<bool, Action<ServerThread, GameProxy, ICommand, Action<Action>, Action>> QuarantineWakeActions =
+            new Dictionary<bool, Action<ServerThread, GameProxy, ICommand, Action<Action>, Action>>
+            {
+                [true] = static (_, proxy, _, _, _) => proxy.Retire(),
+                [false] = static (sourceThread, _, wakeCommand, scheduleQuarantine, attemptWake) =>
+                    QuarantineEnqueueActions[sourceThread.TryReceive(wakeCommand)](
+                        sourceThread,
+                        wakeCommand,
+                        scheduleQuarantine,
+                        attemptWake),
+            };
+
+        private static readonly Dictionary<bool, Action<TransferableGame, ServerThread>> LocalTransferActions =
+            new Dictionary<bool, Action<TransferableGame, ServerThread>>
+            {
+                [true] = ForwardLocalTransfer,
+                [false] = StartFreshLocalTransfer,
+            };
+
+        private static readonly Dictionary<bool, Action<TransferableGame, TransferableGame, ServerThread>> ForwardTargetActions =
+            new Dictionary<bool, Action<TransferableGame, TransferableGame, ServerThread>>
+            {
+                [true] = static (_, current, target) =>
+                {
+                    var nextStep = Ioc.Resolve<ICommand>("Game.Transfer.Step", current.Successor!, target);
+                    current.ForwardProxyReceiver!.Receive(nextStep);
+                },
+                [false] = static (game, current, target) =>
+                {
+                    var stepCommand = Ioc.Resolve<ICommand>("Game.Transfer.Step", current, target);
+                    var relayScope = Ioc.Resolve<object>("IoC.Scope.Current");
+                    var relayHandle = Create(
+                        game.Thread,
+                        relayScope,
+                        1,
+                        current.Thread,
+                        _ => stepCommand,
+                        static () => { });
+                    relayHandle.Proxy.MarkQuarantineElapsed();
+                    relayHandle.Sending.Send(new CommandDescription());
+                },
+            };
+
+        private static readonly Dictionary<bool, Action<string>> EnsureGameFoundActions =
+            new Dictionary<bool, Action<string>>
+            {
+                [true] = static _ => { },
+                [false] = static gameId => throw new KeyNotFoundException($"Game '{gameId}' was not found."),
+            };
+
+        private static readonly Dictionary<bool, Action> EnsureNotDetachedActions =
+            new Dictionary<bool, Action>
+            {
+                [false] = static () => { },
+                [true] = static () => throw new RemoteMigrationFailedException(409, "already_migrating"),
+            };
+
+        private static readonly Dictionary<bool, IRemoteMigrationOutcome> RemoteMigrationOutcomes =
+            new Dictionary<bool, IRemoteMigrationOutcome>
+            {
+                [true] = new SucceededRemoteMigrationOutcome(),
+                [false] = new FailedRemoteMigrationOutcome(),
+            };
+
         public static GameProxyHandle Create(
             ServerThread sourceThread,
             object executionScope,
@@ -69,18 +140,12 @@ namespace SpaceBattle.Server
 
             Action? attemptWake = null;
             attemptWake = () =>
-            {
-                if (proxy.IsRetired || sourceThread.State.HardStopToken.IsCancellationRequested)
-                {
-                    proxy.Retire();
-                    return;
-                }
-
-                if (!sourceThread.TryReceive(wakeCommand))
-                {
-                    scheduleQuarantine(attemptWake!);
-                }
-            };
+                QuarantineWakeActions[proxy.IsRetired || sourceThread.State.HardStopToken.IsCancellationRequested](
+                    sourceThread,
+                    proxy,
+                    wakeCommand,
+                    scheduleQuarantine,
+                    attemptWake!);
 
             scheduleQuarantine(attemptWake);
         }
@@ -98,30 +163,140 @@ namespace SpaceBattle.Server
 
         public static void ExecuteLocalTransfer(TransferableGame game, ServerThread target)
         {
-            if (game.Successor != null)
+            LocalTransferActions[game.Successor != null](game, target);
+        }
+
+        public static void ExecuteRemoteMigration(
+            string gameId,
+            string targetBaseUrl,
+            ServerRuntimeState runtime,
+            IGameRouter router,
+            IGameTransferTransport transport,
+            object serverScope)
+        {
+            EnsureGameFoundActions[runtime.Games.TryGetValue(gameId, out var entry)](gameId);
+
+            var game = entry!.Game;
+            var sourceThread = game.Thread;
+            var sourceRegistry = runtime.GetRegistry(entry.ThreadIndex);
+            var context = new RemoteMigrationContext(
+                gameId,
+                targetBaseUrl,
+                runtime,
+                router,
+                transport,
+                serverScope,
+                game,
+                sourceThread,
+                entry.ThreadIndex);
+
+            var snapshotJson = "";
+
+            RunOnThreadAndWait(sourceThread, () =>
             {
-                var current = ResolveActiveTransferOrigin(game);
-                if (current.Successor != null)
+                EnsureNotDetachedActions[game.QuantumState.IsDetached]();
+
+                game.Detach();
+                var originalLocation = game.Location;
+
+                SnapshotValueCodecs codecs = null!;
+                Action<Action> scheduleQuarantine = null!;
+                new InSeparateScopeCommand(
+                    game.Scope,
+                    new DelegatingCommand(() =>
+                    {
+                        codecs = Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs");
+                        scheduleQuarantine = callback =>
+                            new InSeparateScopeCommand(
+                                game.Scope,
+                                new DelegatingCommand(() => Ioc.Resolve<ICommand>("Game.Transfer.Quarantine", callback).Execute())).Execute();
+                    })).Execute();
+
+                try
                 {
-                    var nextStep = Ioc.Resolve<ICommand>("Game.Transfer.Step", current.Successor, target);
-                    current.ForwardProxyReceiver!.Receive(nextStep);
-                    return;
+                    snapshotJson = GameSnapshotSerializer.Serialize(GameSnapshotBuilder.Build(game, codecs));
+                }
+                catch
+                {
+                    game.Reattach();
+                    throw;
                 }
 
-                var stepCommand = Ioc.Resolve<ICommand>("Game.Transfer.Step", current, target);
-                var relayScope = Ioc.Resolve<object>("IoC.Scope.Current");
-                var relayHandle = Create(
-                    game.Thread,
-                    relayScope,
-                    1,
-                    current.Thread,
-                    _ => stepCommand,
-                    static () => { });
-                relayHandle.Proxy.MarkQuarantineElapsed();
-                relayHandle.Sending.Send(new CommandDescription());
-                return;
+                GameProxyHandle proxyHandle = null!;
+                proxyHandle = Create(
+                    sourceThread,
+                    serverScope,
+                    game.CommandLimit,
+                    null,
+                    desc =>
+                    {
+                        context.RecordBuffered(desc);
+                        return new DelegatingCommand(() => context.DispatchBuffered(desc));
+                    },
+                    () => sourceRegistry.RemoveIfSame(gameId, proxyHandle!.Sending));
+
+                context.AttachCutover(originalLocation, proxyHandle, scheduleQuarantine);
+                game.RedirectLocation(proxyHandle.Sending);
+                sourceRegistry.Set(gameId, proxyHandle.Sending);
+            });
+
+            TransferResponse response;
+            try
+            {
+                response = transport.ImportGame(targetBaseUrl, gameId, snapshotJson);
+            }
+            catch (Exception exception)
+            {
+                response = TransferHttpRequestBuilder.BuildFailure(502, exception.Message);
             }
 
+            RemoteMigrationOutcomes[response.IsSuccess].Complete(context, response);
+        }
+
+        public static ICommand CreateForwardCommand(
+            IGameTransferTransport transport,
+            string targetBaseUrl,
+            CommandDescription description)
+        {
+            return new ForwardRemoteMessageCommand(transport, targetBaseUrl, description);
+        }
+
+        public static IGameEndpointRoute CreateRemoteRoute(
+            Func<ICommand, bool> tryEnqueue,
+            Func<CommandDescription, ICommand> commandFactory)
+        {
+            return new ThreadGameEndpointRoute(tryEnqueue, commandFactory);
+        }
+
+        internal static void RunOnThreadAndWait(ServerThread thread, Action action)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            thread.Receive(
+                new DelegatingCommand(() =>
+                {
+                    try
+                    {
+                        action();
+                        tcs.SetResult(true);
+                    }
+                    catch (Exception ex)
+                    {
+                        tcs.SetException(ex);
+                    }
+                }),
+                thread.State.HardStopToken);
+
+            tcs.Task.WaitAsync(thread.State.HardStopToken).GetAwaiter().GetResult();
+        }
+
+        private static void ForwardLocalTransfer(TransferableGame game, ServerThread target)
+        {
+            var current = ResolveActiveTransferOrigin(game);
+            ForwardTargetActions[current.Successor != null](game, current, target);
+        }
+
+        private static void StartFreshLocalTransfer(TransferableGame game, ServerThread target)
+        {
             game.Detach();
 
             var runtime = Ioc.Resolve<ServerRuntimeState>("Server.Runtime.State");
@@ -166,166 +341,6 @@ namespace SpaceBattle.Server
             sourceRegistry.Set(game.GameId, proxyHandle.Sending);
 
             StartQuarantine(game.Thread, proxyHandle.Proxy, proxyHandle.Turn, scheduleQuarantine);
-        }
-
-        public static void ExecuteRemoteMigration(
-            string gameId,
-            string targetBaseUrl,
-            ServerRuntimeState runtime,
-            IGameRouter router,
-            IGameTransferTransport transport,
-            object serverScope)
-        {
-            if (!runtime.Games.TryGetValue(gameId, out var entry))
-            {
-                throw new KeyNotFoundException($"Game '{gameId}' was not found.");
-            }
-
-            var game = entry.Game;
-            var sourceThread = game.Thread;
-            var sourceRegistry = runtime.GetRegistry(entry.ThreadIndex);
-
-            var snapshotJson = "";
-            IGameCommandSending originalLocation = null!;
-            GameProxyHandle proxyHandle = null!;
-            Action<Action> scheduleQuarantine = null!;
-            var bufferedDescriptions = new List<CommandDescription>();
-            var isBuffering = 1;
-            Action<CommandDescription> dispatchBuffered = null!;
-
-            RunOnThreadAndWait(sourceThread, () =>
-            {
-                if (game.QuantumState.IsDetached)
-                {
-                    throw new RemoteMigrationFailedException(409, "already_migrating");
-                }
-
-                game.Detach();
-                originalLocation = game.Location;
-
-                SnapshotValueCodecs codecs = null!;
-                new InSeparateScopeCommand(
-                    game.Scope,
-                    new DelegatingCommand(() =>
-                    {
-                        codecs = Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs");
-                        scheduleQuarantine = callback =>
-                            new InSeparateScopeCommand(
-                                game.Scope,
-                                new DelegatingCommand(() => Ioc.Resolve<ICommand>("Game.Transfer.Quarantine", callback).Execute())).Execute();
-                    })).Execute();
-
-                try
-                {
-                    snapshotJson = GameSnapshotSerializer.Serialize(GameSnapshotBuilder.Build(game, codecs));
-                }
-                catch
-                {
-                    game.Reattach();
-                    throw;
-                }
-
-                proxyHandle = Create(
-                    sourceThread,
-                    serverScope,
-                    game.CommandLimit,
-                    null,
-                    desc =>
-                    {
-                        if (Volatile.Read(ref isBuffering) != 0)
-                        {
-                            bufferedDescriptions.Add(desc);
-                        }
-
-                        return new DelegatingCommand(() => dispatchBuffered(desc));
-                    },
-                    () => sourceRegistry.RemoveIfSame(gameId, proxyHandle!.Sending));
-
-                game.RedirectLocation(proxyHandle.Sending);
-                sourceRegistry.Set(gameId, proxyHandle.Sending);
-            });
-
-            TransferResponse response;
-            try
-            {
-                response = transport.ImportGame(targetBaseUrl, gameId, snapshotJson);
-            }
-            catch (Exception exception)
-            {
-                response = TransferHttpRequestBuilder.BuildFailure(502, exception.Message);
-            }
-
-            if (response.IsSuccess)
-            {
-                var channelReceiver = AsyncChannelCommandReceiverFactory.Create(1024, serverScope);
-                runtime.RemoteChannels.Add(channelReceiver);
-                dispatchBuffered = desc => new ForwardRemoteMessageCommand(transport, targetBaseUrl, desc).Execute();
-                var remoteRoute = new ThreadGameEndpointRoute(
-                    channelReceiver.TryReceive,
-                    msg => new ForwardRemoteMessageCommand(transport, targetBaseUrl, msg));
-
-                RunOnThreadAndWait(sourceThread, () =>
-                {
-                    Volatile.Write(ref isBuffering, 0);
-                    bufferedDescriptions.Clear();
-                    while (proxyHandle.Proxy.TryDequeueBuffered(out var bufferedCommand))
-                    {
-                        channelReceiver.Receive(bufferedCommand);
-                    }
-
-                    proxyHandle.Proxy.AttachTarget(channelReceiver);
-                    router.Register(gameId, remoteRoute);
-                    sourceThread.Scheduler.MakeReady(proxyHandle.Turn);
-                    game.Journal.Clear();
-                    runtime.Games.TryRemove(gameId, out _);
-                    StartQuarantine(sourceThread, proxyHandle.Proxy, proxyHandle.Turn, scheduleQuarantine);
-                });
-
-                return;
-            }
-
-            RunOnThreadAndWait(sourceThread, () =>
-            {
-                Volatile.Write(ref isBuffering, 0);
-                while (proxyHandle.Proxy.TryDequeueBuffered(out _))
-                {
-                }
-
-                proxyHandle.Proxy.Retire();
-                game.RedirectLocation(originalLocation);
-                runtime.BindRegistryOnThread(game, entry.ThreadIndex);
-
-                for (var i = 0; i < bufferedDescriptions.Count; i++)
-                {
-                    originalLocation.Send(bufferedDescriptions[i]);
-                }
-
-                game.Reattach();
-                sourceThread.Scheduler.MakeReady(game.Turn);
-            });
-
-            throw new RemoteMigrationFailedException(response.StatusCode, response.Error);
-        }
-
-        internal static void RunOnThreadAndWait(ServerThread thread, Action action)
-        {
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            thread.Receive(
-                new DelegatingCommand(() =>
-                {
-                    try
-                    {
-                        action();
-                        tcs.SetResult(true);
-                    }
-                    catch (Exception ex)
-                    {
-                        tcs.SetException(ex);
-                    }
-                }),
-                thread.State.HardStopToken);
-
-            tcs.Task.WaitAsync(thread.State.HardStopToken).GetAwaiter().GetResult();
         }
     }
 }

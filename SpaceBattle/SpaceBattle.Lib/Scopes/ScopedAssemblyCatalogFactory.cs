@@ -11,15 +11,10 @@ namespace SpaceBattle.Lib
             ArgumentNullException.ThrowIfNull(assemblies);
 
             var assemblyList = assemblies.ToList();
-            var references = new List<MetadataReference>();
-
-            foreach (var assembly in assemblyList)
-            {
-                if (assembly.Location.Length > 0)
-                {
-                    references.Add(MetadataReference.CreateFromFile(assembly.Location));
-                }
-            }
+            var references = assemblyList
+                .Where(static assembly => assembly.Location.Length > 0)
+                .Select(static assembly => (MetadataReference)MetadataReference.CreateFromFile(assembly.Location))
+                .ToList();
 
             return new ScopedAssemblyCatalog(assemblyList, references);
         }

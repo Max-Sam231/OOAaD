@@ -7,16 +7,31 @@ namespace SpaceBattle.Server
 {
     public static class ServerRegisterController
     {
+        private static readonly Dictionary<int, Action> InitActions = new()
+        {
+            [0] = static () => new InitCommand().Execute(),
+            [1] = static () => { },
+        };
+
+        private static readonly Dictionary<bool, Func<string?, ICommand>> ShutdownStrategies = new()
+        {
+            [false] = static _ => Ioc.Resolve<ICommand>("Server.Admin.Shutdown.Immediate"),
+            [true] = static path => Ioc.Resolve<ICommand>("Server.Admin.Shutdown.Snapshot", path!),
+        };
+
+        private static readonly Dictionary<bool, Action<string?>> PluginLoadActions = new()
+        {
+            [false] = static _ => { },
+            [true] = static dir => Ioc.Resolve<ICommand>("Server.Admin.HotReload", dir!).Execute(),
+        };
+
         private static int _iocInitialized;
 
         public static ServerRuntimeContext Initialize(
             string[] args,
             Action<object>? configureServerScope)
         {
-            if (Interlocked.Exchange(ref _iocInitialized, 1) == 0)
-            {
-                new InitCommand().Execute();
-            }
+            InitActions[Interlocked.Exchange(ref _iocInitialized, 1)]();
 
             var previousScope = Ioc.Resolve<object>("IoC.Scope.Current");
             var restoreScope = Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", previousScope);
@@ -96,39 +111,34 @@ namespace SpaceBattle.Server
                             "Server.Admin.HotReload",
                             hrArgs => Ioc.Resolve<ICommand>("Scopes.HotReload", (string)hrArgs[0]));
                         Register(
+                            "Server.Admin.Shutdown.Immediate",
+                            _ => new DelegatingCommand(() => runtime.StopAllThreads(hard: false)));
+                        Register(
+                            "Server.Admin.Shutdown.Snapshot",
+                            sdArgs => Ioc.Resolve<ICommand>("Server.Snapshot.Capture", (string)sdArgs[0]));
+                        Register(
                             "Server.Admin.Shutdown",
                             sdArgs => new DelegatingCommand(() =>
                             {
                                 var path = (string?)sdArgs[0];
-                                if (path != null)
-                                {
-                                    Ioc.Resolve<ICommand>("Server.Snapshot.Capture", path).Execute();
-                                    return;
-                                }
-
-                                runtime.StopAllThreads(hard: false);
+                                ShutdownStrategies[path is not null](path).Execute();
                             }));
 
-                        if (configureServerScope != null)
+                        var scopeConfigurator = configureServerScope ?? (static _ => { });
+                        var dict = (IDictionary<string, Func<object[], object>>)serverScope;
+                        dict["IoC.Register"] = regArgs => new DelegatingCommand(
+                            () => dict[(string)regArgs[0]] = (Func<object[], object>)regArgs[1]);
+                        try
                         {
-                            var dict = (IDictionary<string, Func<object[], object>>)serverScope;
-                            dict["IoC.Register"] = regArgs => new DelegatingCommand(
-                                () => dict[(string)regArgs[0]] = (Func<object[], object>)regArgs[1]);
-                            try
-                            {
-                                configureServerScope(serverScope);
-                            }
-                            finally
-                            {
-                                dict.Remove("IoC.Register");
-                            }
+                            scopeConfigurator(serverScope);
+                        }
+                        finally
+                        {
+                            dict.Remove("IoC.Register");
                         }
 
                         var pluginsDir = FindOptionValue(args, "--plugins-dir");
-                        if (!string.IsNullOrWhiteSpace(pluginsDir))
-                        {
-                            Ioc.Resolve<ICommand>("Server.Admin.HotReload", pluginsDir).Execute();
-                        }
+                        PluginLoadActions[!string.IsNullOrWhiteSpace(pluginsDir)](pluginsDir);
 
                         router = Ioc.Resolve<IGameRouter>("Server.Router");
                         isIngressPaused = Ioc.Resolve<Func<bool>>("Server.Ingress.Paused");
@@ -171,18 +181,11 @@ namespace SpaceBattle.Server
         public static WebSocketSessionFactory CreateWebSocketSessionFactory(ServerRuntimeContext context) =>
             new WebSocketSessionFactory(context);
 
-        private static string? FindOptionValue(string[] args, string optionName)
-        {
-            for (var i = 0; i < args.Length - 1; i++)
-            {
-                if (string.Equals(args[i], optionName, StringComparison.Ordinal))
-                {
-                    return args[i + 1];
-                }
-            }
-
-            return null;
-        }
+        private static string? FindOptionValue(string[] args, string optionName) =>
+            Enumerable.Range(0, Math.Max(0, args.Length - 1))
+                .Where(i => string.Equals(args[i], optionName, StringComparison.Ordinal))
+                .Select(i => (string?)args[i + 1])
+                .FirstOrDefault();
 
         private static void Register(string dependency, Func<object[], object> strategy)
         {

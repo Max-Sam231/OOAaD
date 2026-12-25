@@ -17,33 +17,30 @@ namespace SpaceBattle.Server
             {
                 var snapshot = JsonSerializer.Deserialize<ServerSnapshot>(json, SnapshotSerializerOptionsBuilder.Default);
 
-                if (snapshot == null
-                    || snapshot.SchemaVersion != 1
-                    || string.IsNullOrEmpty(snapshot.RulesVersion)
-                    || snapshot.ThreadCount <= 0
-                    || snapshot.GameToThreadMap == null
-                    || snapshot.Games == null
-                    || snapshot.Games.Count != snapshot.GameToThreadMap.Count)
-                {
-                    throw new InvalidOperationException("The server snapshot is incomplete.");
-                }
+                SnapshotValidationPolicy.Ensure(
+                    snapshot != null
+                    && snapshot.SchemaVersion == 1
+                    && !string.IsNullOrEmpty(snapshot.RulesVersion)
+                    && snapshot.ThreadCount > 0
+                    && snapshot.GameToThreadMap != null
+                    && snapshot.Games != null
+                    && snapshot.Games.Count == snapshot.GameToThreadMap.Count,
+                    "The server snapshot is incomplete.");
 
-                for (var i = 0; i < snapshot.Games.Count; i++)
+                for (var i = 0; i < snapshot!.Games!.Count; i++)
                 {
                     var entry = snapshot.Games[i];
-                    if (entry == null)
-                    {
-                        throw new InvalidOperationException("The server snapshot contains a null game entry.");
-                    }
+                    SnapshotValidationPolicy.Ensure(
+                        entry != null,
+                        "The server snapshot contains a null game entry.");
 
-                    GameSnapshotSerializer.Validate(entry.Snapshot);
+                    GameSnapshotSerializer.Validate(entry!.Snapshot);
 
-                    if ((uint)entry.ThreadIndex >= (uint)snapshot.ThreadCount
-                        || !snapshot.GameToThreadMap.TryGetValue(entry.Snapshot.GameId, out var mappedIndex)
-                        || mappedIndex != entry.ThreadIndex)
-                    {
-                        throw new InvalidOperationException("The server snapshot thread mapping is inconsistent.");
-                    }
+                    SnapshotValidationPolicy.Ensure(
+                        (uint)entry.ThreadIndex < (uint)snapshot.ThreadCount
+                        && snapshot.GameToThreadMap!.TryGetValue(entry.Snapshot.GameId, out var mappedIndex)
+                        && mappedIndex == entry.ThreadIndex,
+                        "The server snapshot thread mapping is inconsistent.");
                 }
 
                 return snapshot;

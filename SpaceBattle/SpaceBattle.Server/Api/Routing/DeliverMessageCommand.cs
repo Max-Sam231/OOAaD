@@ -5,6 +5,13 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class DeliverMessageCommand : ICommand
     {
+        private static readonly Dictionary<bool, Action<IGameCommandSending, CommandDescription>> DeliveryActions =
+            new Dictionary<bool, Action<IGameCommandSending, CommandDescription>>
+            {
+                [false] = static (_, _) => { },
+                [true] = static (target, message) => target.Send(message),
+            };
+
         private readonly IGameReceiverRegistry _receiverRegistry;
         private readonly CommandDescription _message;
 
@@ -19,12 +26,8 @@ namespace SpaceBattle.Server.Api
 
         public void Execute()
         {
-            if (!_receiverRegistry.TryGet(_message.GameId, out var target))
-            {
-                return;
-            }
-
-            target.Send(_message);
+            var found = _receiverRegistry.TryGet(_message.GameId, out var target);
+            DeliveryActions[found](target!, _message);
         }
     }
 }

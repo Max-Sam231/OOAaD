@@ -5,11 +5,43 @@ namespace SpaceBattle.Lib
 {
     public class RegisterIoCDependencyAdapter : ICommand
     {
+        private static readonly Dictionary<bool, Action<Type, string, Func<string, Func<object[], object>>>> GetterRegistrars = new()
+        {
+            [false] = static (_, _, _) => { },
+            [true] = static (interfaceType, name, strategyFactory) =>
+                Register(AdapterDependencyNaming.Getter(interfaceType, name), strategyFactory(name)),
+        };
+
+        private static readonly Dictionary<bool, Action<Type, string>> SetterRegistrars = new()
+        {
+            [false] = static (_, _) => { },
+            [true] = static (interfaceType, name) =>
+                Register(
+                    AdapterDependencyNaming.Setter(interfaceType, name),
+                    args => new GameItemPropertySetting((IDictionary<string, object>)args[0], name, args[1])),
+        };
+
+        private static readonly Func<Type, string, IReadOnlyList<DependencyAttribute>, Func<object[], object>>[] GetterStrategyResolvers =
+        [
+            static (_, propertyName, _) =>
+                args => ((IDictionary<string, object>)args[0])[propertyName],
+            static (_, _, declared) =>
+            {
+                var method = declared[0].StrategyType.GetMethod(declared[0].StrategyMethodName)
+                    ?? throw new InvalidOperationException($"Strategy method {declared[0].StrategyType.FullName}.{declared[0].StrategyMethodName} is not found.");
+
+                return method.CreateDelegate<Func<object[], object>>();
+            },
+            static (interfaceType, propertyName, _) =>
+                throw new InvalidOperationException($"More than one [Dependency] is declared for {interfaceType.FullName}.{propertyName}."),
+        ];
+
         private readonly Type _interfaceType;
 
         public RegisterIoCDependencyAdapter(Type interfaceType)
         {
-            _interfaceType = interfaceType ?? throw new ArgumentNullException(nameof(interfaceType));
+            ArgumentNullException.ThrowIfNull(interfaceType);
+            _interfaceType = interfaceType;
         }
 
         public void Execute()
@@ -24,17 +56,8 @@ namespace SpaceBattle.Lib
             {
                 var name = property.Name;
 
-                if (property.CanRead)
-                {
-                    Register(AdapterDependencyNaming.Getter(_interfaceType, name), GetterStrategy(name));
-                }
-
-                if (property.CanWrite)
-                {
-                    Register(
-                        AdapterDependencyNaming.Setter(_interfaceType, name),
-                        args => new GameItemPropertySetting((IDictionary<string, object>)args[0], name, args[1]));
-                }
+                GetterRegistrars[property.CanRead](_interfaceType, name, GetterStrategy);
+                SetterRegistrars[property.CanWrite](_interfaceType, name);
             }
         }
 
@@ -45,20 +68,7 @@ namespace SpaceBattle.Lib
                 .Where(dependency => dependency.InterfaceType == _interfaceType && dependency.PropertyName == propertyName)
                 .ToList();
 
-            if (declared.Count > 1)
-            {
-                throw new InvalidOperationException($"More than one [Dependency] is declared for {_interfaceType.FullName}.{propertyName}.");
-            }
-
-            if (declared.Count == 1)
-            {
-                var method = declared[0].StrategyType.GetMethod(declared[0].StrategyMethodName)
-                    ?? throw new InvalidOperationException($"Strategy method {declared[0].StrategyType.FullName}.{declared[0].StrategyMethodName} is not found.");
-
-                return method.CreateDelegate<Func<object[], object>>();
-            }
-
-            return args => ((IDictionary<string, object>)args[0])[propertyName];
+            return GetterStrategyResolvers[Math.Min(declared.Count, 2)](_interfaceType, propertyName, declared);
         }
 
         private static void Register(string dependency, Func<object[], object> strategy)

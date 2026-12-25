@@ -4,54 +4,40 @@ namespace SpaceBattle.Lib
 {
     public sealed class TransactionalCommandReceiver : ICommandReceiver, ITransactionParticipant
     {
-        private readonly ICommandReceiver _inner;
-        private readonly List<List<ICommand>> _frames = new List<List<ICommand>>();
+        private ICommandReceiverModeState _state;
 
         public TransactionalCommandReceiver(ICommandReceiver inner)
         {
             ArgumentNullException.ThrowIfNull(inner);
 
-            _inner = inner;
+            _state = TransactionModeStateFactory.CreateDirectCommandReceiverState(inner, SetState);
         }
 
         public void Receive(ICommand command)
         {
             ArgumentNullException.ThrowIfNull(command);
 
-            if (_frames.Count == 0)
-            {
-                _inner.Receive(command);
-                return;
-            }
-
-            _frames[^1].Add(command);
+            _state.Receive(command);
         }
 
         public void Begin()
         {
-            _frames.Add(new List<ICommand>());
+            _state = _state.Begin();
         }
 
         public void Commit()
         {
-            var frame = _frames[^1];
-            _frames.RemoveAt(_frames.Count - 1);
-
-            if (_frames.Count > 0)
-            {
-                _frames[^1].AddRange(frame);
-                return;
-            }
-
-            foreach (var command in frame)
-            {
-                _inner.Receive(command);
-            }
+            _state.Commit();
         }
 
         public void Rollback()
         {
-            _frames.RemoveAt(_frames.Count - 1);
+            _state.Rollback();
+        }
+
+        private void SetState(ICommandReceiverModeState state)
+        {
+            _state = state;
         }
     }
 }

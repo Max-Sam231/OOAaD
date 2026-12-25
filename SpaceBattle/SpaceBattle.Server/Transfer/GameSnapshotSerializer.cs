@@ -27,32 +27,31 @@ namespace SpaceBattle.Server
 
         internal static void Validate(GameSnapshot? snapshot)
         {
-            if (snapshot == null
-                || snapshot.SchemaVersion != 2
-                || string.IsNullOrWhiteSpace(snapshot.GameId)
-                || string.IsNullOrEmpty(snapshot.RulesVersion)
-                || snapshot.Rules == null
-                || snapshot.RulesConfig == null
-                || (snapshot.Rules.Length == 0 && snapshot.RulesConfig.Length == 0)
-                || snapshot.CurrentStep < 0
-                || snapshot.NextEntityId <= 0
-                || snapshot.CommandLimit <= 0
-                || snapshot.Players == null
-                || snapshot.Players.Any(string.IsNullOrWhiteSpace)
-                || snapshot.Items == null
-                || snapshot.ActiveActions == null
-                || snapshot.Commands == null
-                || snapshot.Items.Values.Any(item => item == null || item.Values.Any(value => value == null))
-                || snapshot.ActiveActions.Any(action =>
+            SnapshotValidationPolicy.Ensure(
+                snapshot != null
+                && snapshot.SchemaVersion == 2
+                && !string.IsNullOrWhiteSpace(snapshot.GameId)
+                && !string.IsNullOrEmpty(snapshot.RulesVersion)
+                && snapshot.Rules != null
+                && snapshot.RulesConfig != null
+                && (snapshot.Rules.Length != 0 || snapshot.RulesConfig.Length != 0)
+                && snapshot.CurrentStep >= 0
+                && snapshot.NextEntityId > 0
+                && snapshot.CommandLimit > 0
+                && snapshot.Players != null
+                && !snapshot.Players.Any(string.IsNullOrWhiteSpace)
+                && snapshot.Items != null
+                && snapshot.ActiveActions != null
+                && snapshot.Commands != null
+                && !snapshot.Items.Values.Any(item => item == null || item.Values.Any(value => value == null))
+                && !snapshot.ActiveActions.Any(action =>
                     action == null
                     || string.IsNullOrWhiteSpace(action.BridgeId)
                     || string.IsNullOrWhiteSpace(action.ActionType)
                     || action.PropertyKey == null
                     || action.Args == null)
-                || snapshot.Commands.Any(command => command == null))
-            {
-                throw new InvalidOperationException("The game snapshot is incomplete.");
-            }
+                && !snapshot.Commands.Any(command => command == null),
+                "The game snapshot is incomplete.");
         }
     }
 }

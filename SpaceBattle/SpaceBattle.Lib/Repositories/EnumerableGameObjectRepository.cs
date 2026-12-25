@@ -2,6 +2,12 @@ namespace SpaceBattle.Lib
 {
     public class EnumerableGameObjectRepository : IReadOnlyGameObjectRepository, IWritableGameObjectRepository, IGameObjectIdSource
     {
+        private static readonly Dictionary<bool, Action> ThrowWhenMissing = new()
+        {
+            [true] = static () => { },
+            [false] = static () => throw new KeyNotFoundException(),
+        };
+
         private readonly Dictionary<int, IDictionary<string, object>> _items = new Dictionary<int, IDictionary<string, object>>();
 
         public IEnumerable<int> Ids => _items.Keys;
@@ -18,10 +24,7 @@ namespace SpaceBattle.Lib
 
         public void Remove(int id)
         {
-            if (!_items.Remove(id))
-            {
-                throw new KeyNotFoundException();
-            }
+            ThrowWhenMissing[_items.Remove(id)]();
         }
     }
 }

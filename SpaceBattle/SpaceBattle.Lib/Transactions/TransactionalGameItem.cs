@@ -35,10 +35,7 @@ namespace SpaceBattle.Lib
             }
             set
             {
-                if (!_transactions.TryWrite(_item, key, value))
-                {
-                    _item[key] = value;
-                }
+                _transactions.Write(_item, key, value);
             }
         }
 
@@ -64,18 +61,7 @@ namespace SpaceBattle.Lib
 
         public bool TryGetValue(string key, [MaybeNullWhen(false)] out object value)
         {
-            if (_transactions.TryRead(_item, key, out value, out var isDeleted))
-            {
-                return true;
-            }
-
-            if (isDeleted)
-            {
-                value = null;
-                return false;
-            }
-
-            return _item.TryGetValue(key, out value);
+            return _transactions.Read(_item, key, out value);
         }
 
         public bool Contains(KeyValuePair<string, object> item)
@@ -100,17 +86,7 @@ namespace SpaceBattle.Lib
 
         public bool Remove(string key)
         {
-            if (!ContainsKey(key))
-            {
-                return false;
-            }
-
-            if (!_transactions.TryRemove(_item, key))
-            {
-                return _item.Remove(key);
-            }
-
-            return true;
+            return _transactions.Remove(_item, key);
         }
 
         public bool Remove(KeyValuePair<string, object> item)
@@ -125,16 +101,7 @@ namespace SpaceBattle.Lib
 
         public void Clear()
         {
-            if (!_transactions.IsActive)
-            {
-                _item.Clear();
-                return;
-            }
-
-            foreach (var key in Keys)
-            {
-                _transactions.TryRemove(_item, key);
-            }
+            _transactions.Clear(this, _item);
         }
 
         public Dictionary<string, object> View()

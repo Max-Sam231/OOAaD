@@ -6,6 +6,13 @@ namespace SpaceBattle.Server
 {
     public sealed class AsyncChannelCommandReceiver : ITryCommandReceiver, IAsyncDisposable
     {
+        private static readonly Dictionary<bool, Action> ReceiveOutcomes =
+            new Dictionary<bool, Action>
+            {
+                [true] = static () => { },
+                [false] = static () => throw new InvalidOperationException("Remote command channel is full."),
+            };
+
         private readonly Channel<ICommand> _channel;
         private readonly object _executionScope;
         private readonly Task _workerTask;
@@ -25,10 +32,7 @@ namespace SpaceBattle.Server
 
         public void Receive(ICommand command)
         {
-            if (!TryReceive(command))
-            {
-                throw new InvalidOperationException("Remote command channel is full.");
-            }
+            ReceiveOutcomes[TryReceive(command)]();
         }
 
         public bool TryReceive(ICommand command)
