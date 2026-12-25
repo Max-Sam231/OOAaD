@@ -4,6 +4,21 @@ namespace SpaceBattle.Lib
 {
     public sealed class EntitySpawnFactory
     {
+        private static readonly Action Noop = static () => { };
+
+        private static readonly Dictionary<bool, Action<Action, Action>> PresenceDispatch =
+            new Dictionary<bool, Action<Action, Action>>
+            {
+                [true] = static (onPresent, _) => onPresent(),
+                [false] = static (_, onAbsent) => onAbsent(),
+            };
+
+        private static readonly Dictionary<string, Action<int, string>> TickLaunchers =
+            new Dictionary<string, Action<int, string>>(StringComparer.Ordinal)
+            {
+                ["Commands.Empty"] = static (_, _) => { },
+            };
+
         public static int Create(
             string entityType,
             string ownerId,
@@ -27,15 +42,8 @@ namespace SpaceBattle.Lib
                 ["Angle"] = angle,
             };
 
-            if (!raw.ContainsKey("Speed"))
-            {
-                raw["Speed"] = speed;
-            }
-
-            if (!raw.ContainsKey("IsAlive"))
-            {
-                raw["IsAlive"] = true;
-            }
+            raw.TryAdd("Speed", speed);
+            raw.TryAdd("IsAlive", true);
 
             var item = Ioc.Resolve<IDictionary<string, object>>("Game.Item.Create", raw);
             Ioc.Resolve<IWritableGameObjectRepository>("Game.Repository.Writable").Set(id, item);
@@ -72,21 +80,21 @@ namespace SpaceBattle.Lib
                     }));
             spawnCheck.Execute();
 
-            if (!grid.Contains(entityId))
-            {
-                return;
-            }
+            PresenceDispatch[grid.Contains(entityId)](
+                () =>
+                {
+                    var survivingItem = repository.Get(entityId);
+                    var tickAction = survivingItem.TryGetValue("TickAction", out var rawTick)
+                        ? (string)rawTick
+                        : "Macro.ProjectileTick";
 
-            var survivingItem = repository.Get(entityId);
-            var tickAction = survivingItem.TryGetValue("TickAction", out var rawTick)
-                ? (string)rawTick
-                : "Macro.ProjectileTick";
+                    TickLaunchers.GetValueOrDefault(tickAction, LaunchRepeatingBridge)(entityId, tickAction);
+                },
+                Noop);
+        }
 
-            if (string.Equals(tickAction, "Commands.Empty", StringComparison.Ordinal))
-            {
-                return;
-            }
-
+        private static void LaunchRepeatingBridge(int entityId, string tickAction)
+        {
             var bridge = Ioc.Resolve<ICommandInjecting>("Commands.CommandInjectable");
             var bridgeCommand = (ICommand)bridge;
             var bridgeId = Guid.NewGuid().ToString("N");
@@ -94,30 +102,25 @@ namespace SpaceBattle.Lib
             var repeater = new DelegatingCommand(() =>
             {
                 var currentGrid = Ioc.Resolve<ISectorGrid>("Game.SectorGrid");
-                if (!currentGrid.Contains(entityId))
-                {
-                    UntrackBridge(bridgeId);
-                    return;
-                }
+                PresenceDispatch[currentGrid.Contains(entityId)](
+                    () =>
+                    {
+                        var currentItem = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly").Get(entityId);
+                        try
+                        {
+                            Ioc.Resolve<ICommand>(tickAction, currentItem).Execute();
+                        }
+                        catch
+                        {
+                            UntrackBridge(bridgeId);
+                            throw;
+                        }
 
-                var currentItem = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly").Get(entityId);
-                try
-                {
-                    Ioc.Resolve<ICommand>(tickAction, currentItem).Execute();
-                }
-                catch
-                {
-                    UntrackBridge(bridgeId);
-                    throw;
-                }
-
-                if (!currentGrid.Contains(entityId))
-                {
-                    UntrackBridge(bridgeId);
-                    return;
-                }
-
-                Ioc.Resolve<ICommandReceiver>("Game.Command.Receiver").Receive(bridgeCommand);
+                        PresenceDispatch[currentGrid.Contains(entityId)](
+                            () => Ioc.Resolve<ICommandReceiver>("Game.Command.Receiver").Receive(bridgeCommand),
+                            () => UntrackBridge(bridgeId));
+                    },
+                    () => UntrackBridge(bridgeId));
             });
 
             bridge.Inject(repeater);
@@ -127,28 +130,18 @@ namespace SpaceBattle.Lib
 
         private static void TrackBridge(string bridgeId, int entityId, string tickAction, ICommandInjecting bridge)
         {
-            if (RegisterIoCDependencyCombatCommands.TryResolve<ICommand>(
+            RegisterIoCDependencyCombatCommands.ResolveOrEmpty(
                 "Game.Actions.Track",
-                out var trackCommand,
                 bridgeId,
                 entityId,
                 tickAction,
                 string.Empty,
-                bridge))
-            {
-                trackCommand.Execute();
-            }
+                bridge).Execute();
         }
 
         private static void UntrackBridge(string bridgeId)
         {
-            if (RegisterIoCDependencyCombatCommands.TryResolve<ICommand>(
-                "Game.Actions.Untrack",
-                out var untrackCommand,
-                bridgeId))
-            {
-                untrackCommand.Execute();
-            }
+            RegisterIoCDependencyCombatCommands.ResolveOrEmpty("Game.Actions.Untrack", bridgeId).Execute();
         }
     }
 }

@@ -143,6 +143,8 @@ namespace SpaceBattle.Test
             repo.Set(1, new Dictionary<string, object> { ["OwnerId"] = "p1", ["IsAlive"] = true, ["Position"] = new Vector(1, 2), ["ObjectType"] = "Ship" });
             repo.Set(2, new Dictionary<string, object> { ["OwnerId"] = "p2", ["IsAlive"] = false, ["Position"] = new Vector(3, 4), ["ObjectType"] = "Ship" });
             repo.Set(3, new Dictionary<string, object>());
+            repo.Set(4, new Dictionary<string, object> { ["IsAlive"] = true, ["Position"] = "invalid" });
+            repo.Set(5, new Dictionary<string, object> { ["IsAlive"] = "yes" });
 
             Ioc.Resolve<ICommand>("Game.State.Reindex").Execute();
             Ioc.Resolve<ICommand>("Game.State.Reindex", 10).Execute();

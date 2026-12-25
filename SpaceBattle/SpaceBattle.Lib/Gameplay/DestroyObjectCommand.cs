@@ -15,16 +15,7 @@ namespace SpaceBattle.Lib
 
         public void Execute()
         {
-            if (!_target.IsAlive)
-            {
-                return;
-            }
-
-            _target.IsAlive = false;
-            var objectId = _target.ObjectId;
-            Ioc.Resolve<ICommand>("Game.Actions.StopByObject", objectId).Execute();
-            Ioc.Resolve<ISectorGrid>("Game.SectorGrid").RemoveObject(objectId);
-            Ioc.Resolve<IWritableGameObjectRepository>("Game.Repository.Writable").Remove(objectId);
+            Ioc.Resolve<IObjectDestructionState>("Game.Object.DestructionState", _target.IsAlive).Destroy(_target);
         }
     }
 }

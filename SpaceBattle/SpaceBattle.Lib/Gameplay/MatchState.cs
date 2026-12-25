@@ -4,8 +4,7 @@ namespace SpaceBattle.Lib
 {
     public sealed class MatchState
     {
-        private readonly List<string> _players = new List<string>();
-        private readonly HashSet<string> _seenPlayers = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _players = new HashSet<string>(StringComparer.Ordinal);
         private IMatchLifecycleState _lifecycle;
 
         public MatchState(IMatchLifecycleState initialLifecycle)
@@ -42,9 +41,9 @@ namespace SpaceBattle.Lib
 
         public void AddPlayer(string playerId)
         {
-            if (!string.IsNullOrWhiteSpace(playerId) && _seenPlayers.Add(playerId))
+            foreach (var validPlayer in new[] { playerId }.Where(static id => !string.IsNullOrWhiteSpace(id)))
             {
-                _players.Add(playerId);
+                _players.Add(validPlayer);
             }
         }
 
@@ -57,41 +56,20 @@ namespace SpaceBattle.Lib
 
             var targetType = TargetObjectType;
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (var i = 0; i < _players.Count; i++)
+            foreach (var player in _players)
             {
-                counts[_players[i]] = 0;
+                counts[player] = 0;
             }
 
-            foreach (var id in idSource.Ids)
+            var aliveOwners = idSource.Ids
+                .Select(repository.Get)
+                .Where(item => MatchesAliveTarget(item, targetType))
+                .Select(static item => (string)item["OwnerId"]);
+
+            foreach (var ownerId in aliveOwners)
             {
-                var item = repository.Get(id);
-                if (!item.TryGetValue("ObjectType", out var rawType)
-                    || !string.Equals(rawType as string, targetType, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (!item.TryGetValue("IsAlive", out var rawAlive) || rawAlive is not bool alive || !alive)
-                {
-                    continue;
-                }
-
-                if (!item.TryGetValue("OwnerId", out var rawOwner)
-                    || rawOwner is not string ownerId
-                    || string.IsNullOrWhiteSpace(ownerId))
-                {
-                    continue;
-                }
-
                 AddPlayer(ownerId);
-                if (counts.TryGetValue(ownerId, out var currentCount))
-                {
-                    counts[ownerId] = currentCount + 1;
-                }
-                else
-                {
-                    counts[ownerId] = 1;
-                }
+                counts[ownerId] = counts.GetValueOrDefault(ownerId) + 1;
             }
 
             return counts;
@@ -111,6 +89,18 @@ namespace SpaceBattle.Lib
                 WinnerPlayerId = winnerPlayerId;
                 _lifecycle = _lifecycle.Next();
             });
+        }
+
+        private static bool MatchesAliveTarget(IDictionary<string, object> item, string targetType)
+        {
+            return item.TryGetValue("ObjectType", out var rawType)
+                && string.Equals(rawType as string, targetType, StringComparison.Ordinal)
+                && item.TryGetValue("IsAlive", out var rawAlive)
+                && rawAlive is bool alive
+                && alive
+                && item.TryGetValue("OwnerId", out var rawOwner)
+                && rawOwner is string ownerId
+                && !string.IsNullOrWhiteSpace(ownerId);
         }
     }
 }

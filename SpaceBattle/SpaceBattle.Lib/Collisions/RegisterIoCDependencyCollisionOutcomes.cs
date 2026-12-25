@@ -8,6 +8,8 @@ namespace SpaceBattle.Lib
 
         public void Execute()
         {
+            var relationPolicies = CollisionOutcomePolicyFactory.CreateRelationTable();
+
             Register("Game.Collision.Default", _ => Ioc.Resolve<ICommand>("Commands.Empty"));
             Register(
                 "Commands.Collision.DestroyBoth",
@@ -45,12 +47,8 @@ namespace SpaceBattle.Lib
                     var idB = (int)args[1];
                     var ownerA = ResolveOwner(idA);
                     var ownerB = ResolveOwner(idB);
-                    if (ownerA.Length > 0 && string.Equals(ownerA, ownerB, StringComparison.Ordinal))
-                    {
-                        return Ioc.Resolve<ICommand>("Commands.Empty");
-                    }
-
-                    return Ioc.Resolve<ICommand>("Commands.Collision.DestroyBoth", idA, idB);
+                    var isFriendlyFire = ownerA.Length > 0 && string.Equals(ownerA, ownerB, StringComparison.Ordinal);
+                    return relationPolicies[isFriendlyFire].Resolve(idA, idB);
                 });
             Register(
                 "Game.Collision.Handle.Ship.Ship",
@@ -71,21 +69,17 @@ namespace SpaceBattle.Lib
                 "Game.Collision.Event",
                 args =>
                 {
-                    var first = (IdentifiedCollidingObject)args[0];
-                    var second = (IdentifiedCollidingObject)args[1];
-                    if (string.CompareOrdinal(first.ObjectType, second.ObjectType) > 0)
-                    {
-                        (first, second) = (second, first);
-                    }
+                    var pair = new[] { (IdentifiedCollidingObject)args[0], (IdentifiedCollidingObject)args[1] };
+                    Array.Sort(pair, static (left, right) => string.CompareOrdinal(left.ObjectType, right.ObjectType));
 
-                    var key = $"Game.Collision.Handle.{first.ObjectType}.{second.ObjectType}";
+                    var key = $"Game.Collision.Handle.{pair[0].ObjectType}.{pair[1].ObjectType}";
                     try
                     {
-                        return Ioc.Resolve<ICommand>(key, first.ObjectId, second.ObjectId);
+                        return Ioc.Resolve<ICommand>(key, pair[0].ObjectId, pair[1].ObjectId);
                     }
                     catch (Exception ex) when (string.Equals(ex.Message, MissingKeyMessage, StringComparison.Ordinal))
                     {
-                        return Ioc.Resolve<ICommand>("Game.Collision.Default", first.ObjectId, second.ObjectId);
+                        return Ioc.Resolve<ICommand>("Game.Collision.Default", pair[0].ObjectId, pair[1].ObjectId);
                     }
                 });
         }

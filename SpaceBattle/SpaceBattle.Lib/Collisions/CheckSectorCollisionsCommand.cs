@@ -17,21 +17,12 @@ namespace SpaceBattle.Lib
         {
             var grid = Ioc.Resolve<ISectorGrid>("Game.SectorGrid");
             var selfId = _target.ObjectId;
-            var neighbors = grid.GetNeighborIds(selfId);
+            var activeNeighbors = grid.GetNeighborIds(selfId)
+                .TakeWhile(_ => grid.Contains(selfId))
+                .Where(grid.Contains);
 
-            for (var i = 0; i < neighbors.Count; i++)
+            foreach (var neighborId in activeNeighbors)
             {
-                if (!grid.Contains(selfId))
-                {
-                    break;
-                }
-
-                var neighborId = neighbors[i];
-                if (!grid.Contains(neighborId))
-                {
-                    continue;
-                }
-
                 Ioc.Resolve<ICommand>("Commands.CheckPairCollision", selfId, neighborId).Execute();
             }
         }

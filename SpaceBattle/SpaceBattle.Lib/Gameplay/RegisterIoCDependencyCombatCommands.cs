@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using App;
 
@@ -7,6 +6,7 @@ namespace SpaceBattle.Lib
     public sealed class RegisterIoCDependencyCombatCommands : ICommand
     {
         private const string MissingKeyMessage = "The root scope has no a parent scope.";
+        private static readonly ICommand NoopCommand = new DelegatingCommand(static () => { });
 
         public void Execute()
         {
@@ -22,6 +22,13 @@ namespace SpaceBattle.Lib
             new RegisterIoCDependencyAdapter(typeof(IShootingObject)).Execute();
             new RegisterIoCDependencyShootCommand().Execute();
 
+            var destructionStates = new Dictionary<bool, IObjectDestructionState>
+            {
+                [true] = new AliveObjectDestructionState(),
+                [false] = new DeadObjectDestructionState(),
+            };
+
+            Register("Game.Object.DestructionState", args => destructionStates[(bool)args[0]]);
             Register(
                 "Commands.CheckAmmo",
                 args => new CheckAmmoCommand(Ioc.Resolve<IAmmoConsumingObject>("Adapters.IAmmoConsumingObject", args)));
@@ -78,36 +85,34 @@ namespace SpaceBattle.Lib
                     var objectId = (int)args[0];
                     return new DelegatingCommand(() =>
                     {
-                        if (TryResolve<IReadOnlyList<ICommandInjecting>>(
+                        var drained = ResolveOrDefault<IReadOnlyList<ICommandInjecting>>(
                             "Game.Actions.DrainByObject",
-                            out var drained,
-                            objectId))
+                            Array.Empty<ICommandInjecting>(),
+                            objectId);
+                        var empty = Ioc.Resolve<ICommand>("Commands.Empty");
+                        for (var i = 0; i < drained.Count; i++)
                         {
-                            var empty = Ioc.Resolve<ICommand>("Commands.Empty");
-                            for (var i = 0; i < drained.Count; i++)
-                            {
-                                drained[i].Inject(empty);
-                            }
+                            drained[i].Inject(empty);
                         }
                     });
                 });
         }
 
-        internal static bool TryResolve<T>(
-            string dependency,
-            [MaybeNullWhen(false)] out T value,
-            params object[] args)
+        internal static T ResolveOrDefault<T>(string dependency, T fallback, params object[] args)
         {
             try
             {
-                value = Ioc.Resolve<T>(dependency, args);
-                return true;
+                return Ioc.Resolve<T>(dependency, args);
             }
             catch (Exception ex) when (string.Equals(ex.Message, MissingKeyMessage, StringComparison.Ordinal))
             {
-                value = default;
-                return false;
+                return fallback;
             }
+        }
+
+        internal static ICommand ResolveOrEmpty(string dependency, params object[] args)
+        {
+            return ResolveOrDefault<ICommand>(dependency, NoopCommand, args);
         }
 
         private static void Register(string dependency, Func<object[], object> strategy)

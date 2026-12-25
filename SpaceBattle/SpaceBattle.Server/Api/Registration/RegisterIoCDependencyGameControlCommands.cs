@@ -49,11 +49,6 @@ namespace SpaceBattle.Server.Api
                     return new DelegatingCommand(() =>
                     {
                         var connections = Ioc.Resolve<IGameConnectionRegistry>("Server.Connections");
-                        if (connections.GetConnectionCount(gameId) == 0)
-                        {
-                            return;
-                        }
-
                         var step = Ioc.Resolve<long>("Game.Step.Current");
                         var payload = CommandMessageFactory.EncodeGameOver(
                             gameId,

@@ -55,30 +55,24 @@ namespace SpaceBattle.Lib
                     {
                         var repository = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly");
                         var alive = matchState.CountAliveTargets(repository, (IGameObjectIdSource)repository);
-                        if (RegisterIoCDependencyCombatCommands.TryResolve<ICommand>(
+                        RegisterIoCDependencyCombatCommands.ResolveOrEmpty(
                             "Game.Events.PublishGameOver.Server",
-                            out var serverPublish,
                             _gameId,
                             winner!,
-                            alive))
-                        {
-                            serverPublish.Execute();
-                        }
+                            alive).Execute();
                     });
                 });
             Register(
                 "Game.Finish",
                 _ => new DelegatingCommand(() =>
                 {
-                    if (RegisterIoCDependencyCombatCommands.TryResolve<IReadOnlyList<ICommandInjecting>>(
+                    var drained = RegisterIoCDependencyCombatCommands.ResolveOrDefault<IReadOnlyList<ICommandInjecting>>(
                         "Game.Actions.DrainAll",
-                        out var drained))
+                        Array.Empty<ICommandInjecting>());
+                    var empty = Ioc.Resolve<ICommand>("Commands.Empty");
+                    for (var i = 0; i < drained.Count; i++)
                     {
-                        var empty = Ioc.Resolve<ICommand>("Commands.Empty");
-                        for (var i = 0; i < drained.Count; i++)
-                        {
-                            drained[i].Inject(empty);
-                        }
+                        drained[i].Inject(empty);
                     }
                 }));
             Register(
@@ -92,26 +86,29 @@ namespace SpaceBattle.Lib
                         idGenerator.SyncMinNextId(minNextId);
 
                         var repository = Ioc.Resolve<IReadOnlyGameObjectRepository>("Game.Repository.ReadOnly");
-                        foreach (var id in ((IGameObjectIdSource)repository).Ids)
+                        var entries = ((IGameObjectIdSource)repository).Ids
+                            .Select(id => (Id: id, Item: repository.Get(id)))
+                            .ToList();
+
+                        foreach (var ownerId in entries
+                            .Where(static entry => entry.Item.TryGetValue("OwnerId", out var rawOwner) && rawOwner is string)
+                            .Select(static entry => (string)entry.Item["OwnerId"]))
                         {
-                            var item = repository.Get(id);
-                            if (item.TryGetValue("OwnerId", out var rawOwner) && rawOwner is string ownerId)
-                            {
-                                matchState.AddPlayer(ownerId);
-                            }
+                            matchState.AddPlayer(ownerId);
+                        }
 
-                            if (item.TryGetValue("IsAlive", out var rawAlive) && rawAlive is bool isAlive && !isAlive)
-                            {
-                                continue;
-                            }
-
-                            if (item.TryGetValue("Position", out var rawPosition) && rawPosition is Vector position)
-                            {
-                                grid.UpdateObject(id, position);
-                            }
+                        foreach (var entry in entries.Where(static entry => IsIndexable(entry.Item)))
+                        {
+                            grid.UpdateObject(entry.Id, (Vector)entry.Item["Position"]);
                         }
                     });
                 });
+        }
+
+        private static bool IsIndexable(IDictionary<string, object> item)
+        {
+            var isAlive = !item.TryGetValue("IsAlive", out var rawAlive) || rawAlive is not bool alive || alive;
+            return isAlive && item.TryGetValue("Position", out var rawPosition) && rawPosition is Vector;
         }
 
         private static void Register(string dependency, Func<object[], object> strategy)

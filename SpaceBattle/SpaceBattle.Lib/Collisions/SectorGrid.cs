@@ -2,17 +2,16 @@ namespace SpaceBattle.Lib
 {
     public sealed class SectorGrid : ISectorGrid, ITransactionParticipant
     {
+        private static readonly HashSet<int> EmptyBucket = new HashSet<int>();
+
         private readonly int _sectorSize;
         private readonly Dictionary<int, (int Sx, int Sy)> _objectSectors = new Dictionary<int, (int Sx, int Sy)>();
         private readonly Dictionary<(int Sx, int Sy), HashSet<int>> _buckets = new Dictionary<(int Sx, int Sy), HashSet<int>>();
-        private readonly List<Dictionary<int, (int Sx, int Sy)?>> _undoFrames = new List<Dictionary<int, (int Sx, int Sy)?>>();
+        private ISectorTransactionState _txState = SectorTransactionStateFactory.CreateDirect();
 
         public SectorGrid(int sectorSize = 20)
         {
-            if (sectorSize <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(sectorSize));
-            }
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sectorSize);
 
             _sectorSize = sectorSize;
         }
@@ -23,12 +22,11 @@ namespace SpaceBattle.Lib
 
             var sector = ToSector(position);
             var hadPrevious = _objectSectors.TryGetValue(objectId, out var previous);
-            if (hadPrevious && previous == sector)
-            {
-                return;
-            }
+            Action undo = hadPrevious
+                ? () => ApplySector(objectId, previous)
+                : () => RemoveIfPresent(objectId);
 
-            RecordUndo(objectId, hadPrevious ? previous : null);
+            _txState.RecordUndo(objectId, undo);
             ApplySector(objectId, sector);
         }
 
@@ -39,21 +37,13 @@ namespace SpaceBattle.Lib
                 return;
             }
 
-            RecordUndo(objectId, previous);
+            _txState.RecordUndo(objectId, () => ApplySector(objectId, previous));
             ApplyRemove(objectId, previous);
         }
 
         public void Clear()
         {
-            if (_undoFrames.Count > 0)
-            {
-                var frame = _undoFrames[^1];
-                foreach (var pair in _objectSectors)
-                {
-                    frame.TryAdd(pair.Key, pair.Value);
-                }
-            }
-
+            _txState.RecordClear(_objectSectors, (id, sector) => () => ApplySector(id, sector));
             _objectSectors.Clear();
             _buckets.Clear();
         }
@@ -75,15 +65,10 @@ namespace SpaceBattle.Lib
             {
                 for (var dy = -1; dy <= 1; dy++)
                 {
-                    if (_buckets.TryGetValue((center.Sx + dx, center.Sy + dy), out var bucket))
+                    var bucket = _buckets.GetValueOrDefault((center.Sx + dx, center.Sy + dy), EmptyBucket);
+                    foreach (var id in bucket.Where(id => id != objectId))
                     {
-                        foreach (var id in bucket)
-                        {
-                            if (id != objectId)
-                            {
-                                neighbors.Add(id);
-                            }
-                        }
+                        neighbors.Add(id);
                     }
                 }
             }
@@ -93,40 +78,17 @@ namespace SpaceBattle.Lib
 
         public void Begin()
         {
-            _undoFrames.Add(new Dictionary<int, (int Sx, int Sy)?>());
+            _txState = _txState.Begin();
         }
 
         public void Commit()
         {
-            var frame = _undoFrames[^1];
-            _undoFrames.RemoveAt(_undoFrames.Count - 1);
-
-            if (_undoFrames.Count > 0)
-            {
-                var outer = _undoFrames[^1];
-                foreach (var entry in frame)
-                {
-                    outer.TryAdd(entry.Key, entry.Value);
-                }
-            }
+            _txState = _txState.Commit();
         }
 
         public void Rollback()
         {
-            var frame = _undoFrames[^1];
-            _undoFrames.RemoveAt(_undoFrames.Count - 1);
-
-            foreach (var entry in frame)
-            {
-                if (entry.Value.HasValue)
-                {
-                    ApplySector(entry.Key, entry.Value.Value);
-                }
-                else if (_objectSectors.TryGetValue(entry.Key, out var current))
-                {
-                    ApplyRemove(entry.Key, current);
-                }
-            }
+            _txState = _txState.Rollback();
         }
 
         private (int Sx, int Sy) ToSector(Vector position)
@@ -136,21 +98,9 @@ namespace SpaceBattle.Lib
                 (int)Math.Floor((double)position[1] / _sectorSize));
         }
 
-        private void RecordUndo(int objectId, (int Sx, int Sy)? previous)
-        {
-            if (_undoFrames.Count > 0)
-            {
-                _undoFrames[^1].TryAdd(objectId, previous);
-            }
-        }
-
         private void ApplySector(int objectId, (int Sx, int Sy) sector)
         {
-            if (_objectSectors.TryGetValue(objectId, out var current))
-            {
-                RemoveFromBucket(current, objectId);
-            }
-
+            RemoveIfPresent(objectId);
             _objectSectors[objectId] = sector;
             if (!_buckets.TryGetValue(sector, out var bucket))
             {
@@ -159,6 +109,14 @@ namespace SpaceBattle.Lib
             }
 
             bucket.Add(objectId);
+        }
+
+        private void RemoveIfPresent(int objectId)
+        {
+            if (_objectSectors.TryGetValue(objectId, out var current))
+            {
+                ApplyRemove(objectId, current);
+            }
         }
 
         private void ApplyRemove(int objectId, (int Sx, int Sy) sector)

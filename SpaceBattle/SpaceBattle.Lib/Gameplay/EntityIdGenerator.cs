@@ -6,10 +6,7 @@ namespace SpaceBattle.Lib
 
         public EntityIdGenerator(int initialNextId = 1)
         {
-            if (initialNextId < 1)
-            {
-                throw new ArgumentOutOfRangeException(nameof(initialNextId));
-            }
+            ArgumentOutOfRangeException.ThrowIfLessThan(initialNextId, 1);
 
             _nextId = initialNextId;
         }
@@ -28,10 +25,7 @@ namespace SpaceBattle.Lib
 
         public void SyncMinNextId(int minNextId)
         {
-            if (minNextId > _nextId)
-            {
-                _nextId = minNextId;
-            }
+            _nextId = Math.Max(_nextId, minNextId);
         }
     }
 }

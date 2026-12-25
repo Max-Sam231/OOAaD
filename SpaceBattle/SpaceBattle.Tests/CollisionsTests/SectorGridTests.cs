@@ -47,6 +47,15 @@ namespace SpaceBattle.Test
         }
 
         [Fact]
+        public void SectorGrid_CommitAndRollbackOutsideTransaction_ThrowInvalidOperationException()
+        {
+            var grid = new SectorGrid();
+
+            Assert.Throws<InvalidOperationException>(() => grid.Commit());
+            Assert.Throws<InvalidOperationException>(() => grid.Rollback());
+        }
+
+        [Fact]
         public void SectorGrid_TwoPhaseTransactions_RollbackAndNestedCommitRestoreExactState()
         {
             var grid = new SectorGrid(20);
