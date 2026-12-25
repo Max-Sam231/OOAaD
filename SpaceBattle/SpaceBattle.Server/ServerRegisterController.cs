@@ -59,6 +59,12 @@ namespace SpaceBattle.Server
                     RegisterIoCDependencyTransferableGame.RegisterQuarantineDefaults();
                     Register("Commands.Empty", emptyFactory);
                     new RegisterIoCDependencyEndpointGameBase(serverConnections, serverExceptions.Record).Execute();
+                    new RegisterIoCDependencyCollisionMatrix().Execute();
+                    new RegisterIoCDependencySectorCollisions().Execute();
+                    new RegisterIoCDependencyCollisionOutcomes().Execute();
+                    new RegisterIoCDependencyFuelCommands().Execute();
+                    new RegisterIoCDependencyCombatCommands().Execute();
+                    new RegisterIoCDependencyGameControlCommands().Execute();
                 });
 
                 new InSeparateScopeCommand(
