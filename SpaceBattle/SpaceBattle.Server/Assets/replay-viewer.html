@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SpaceBattle — Replay Viewer &amp; Time-Travel</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --panel-2: #162033;
+      --border: #23324d;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #f97316;
+      --ok: #34d399;
+      --err: #fb7185;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: grid;
+      grid-template-rows: 54px 1fr;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+    input[type="text"], select, textarea {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    input[type="text"]:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      white-space: nowrap;
+    }
+    button:hover { background: #1e293b; border-color: #3b527a; }
+    button.primary {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.6);
+      color: #e0f2fe;
+    }
+    button.primary:hover { background: rgba(56, 189, 248, 0.3); }
+    button.warn {
+      background: rgba(249, 115, 22, 0.18);
+      border-color: rgba(249, 115, 22, 0.6);
+      color: #ffedd5;
+    }
+    button.warn:hover { background: rgba(249, 115, 22, 0.3); }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      min-height: 0;
+    }
+    .stage-col {
+      display: grid;
+      grid-template-rows: 1fr auto;
+      min-width: 0;
+      min-height: 0;
+      position: relative;
+    }
+    .canvas-wrap {
+      position: relative;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 45%, #0c1730 0%, #050811 75%);
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      gap: 8px;
+      pointer-events: none;
+      flex-wrap: wrap;
+    }
+    .hud-chip {
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(6px);
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .hud-chip strong { color: var(--text); }
+    .status-toast {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--ok);
+      max-width: 70%;
+    }
+    .status-toast.error { color: var(--err); border-color: rgba(251, 113, 133, 0.5); }
+    .controls {
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      padding: 10px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .scrubber-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .btn-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn-group { display: flex; align-items: center; gap: 6px; }
+    aside {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      border: none;
+      border-radius: 0;
+      padding: 10px 6px;
+      background: transparent;
+      color: var(--muted);
+      border-bottom: 2px solid transparent;
+    }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: rgba(56, 189, 248, 0.06);
+    }
+    .tab-pane {
+      display: none;
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tab-pane.active { display: flex; }
+    .cmd-item {
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      cursor: pointer;
+      font-size: 12px;
+      display: grid;
+      grid-template-columns: 54px 1fr;
+      gap: 6px;
+      align-items: center;
+    }
+    .cmd-item:hover { border-color: #3b527a; }
+    .cmd-item.active {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+    }
+    .step-pill {
+      font-weight: 700;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+    }
+    .entity-card {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .entity-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    label.field-label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    textarea.code {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 11.5px;
+      min-height: 170px;
+      resize: vertical;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; grid-template-rows: 1fr 280px; }
+      aside { border-left: none; border-top: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>SpaceBattle Replay Viewer</span>
+      <span class="badge">Time-Travel</span>
+    </div>
+    <div class="toolbar">
+      <button id="btnDemo" class="primary">▶ Demo Battle</button>
+      <input id="inputGameId" type="text" placeholder="gameId (e.g. demo-match)" style="width:170px" />
+      <button id="btnLoadGame">Load</button>
+      <button type="button" id="btnUpload">Import JSON</button>
+      <input id="fileReplay" type="file" accept=".json" style="display:none" />
+      <button id="btnExport">Export JSON</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage-col">
+      <div class="canvas-wrap">
+        <canvas id="arena"></canvas>
+        <div class="hud">
+          <div class="hud-chip">Game: <strong id="hudGame">—</strong></div>
+          <div class="hud-chip">Step: <strong id="hudStep">0 / 0</strong></div>
+          <div class="hud-chip">Rules: <strong id="hudRules">—</strong></div>
+          <div class="hud-chip">Zoom: <strong id="hudZoom">100%</strong></div>
+        </div>
+        <div id="statusToast" class="status-toast">Нажмите «▶ Demo Battle» или загрузите реплей по gameId.</div>
+      </div>
+
+      <div class="controls">
+        <div class="scrubber-row">
+          <span class="muted" id="lblCurStep" style="min-width:56px">Step 0</span>
+          <input id="scrubber" type="range" min="0" max="0" step="0.01" value="0" />
+          <span class="muted" id="lblMaxStep" style="min-width:56px;text-align:right">0</span>
+        </div>
+        <div class="btn-row">
+          <div class="btn-group">
+            <button id="btnStart" title="Start">⏮</button>
+            <button id="btnPrev" title="Prev Step (Left)">◀</button>
+            <button id="btnPlay" class="primary" title="Play/Pause (Space)">▶ Play</button>
+            <button id="btnNext" title="Next Step (Right)">▶</button>
+            <button id="btnEnd" title="End">⏭</button>
+          </div>
+          <div class="btn-group">
+            <span class="muted">Speed:</span>
+            <select id="selSpeed">
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+              <option value="4">4x</option>
+            </select>
+            <button id="btnFit">Fit View</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="timeline">Timeline</button>
+        <button class="tab-btn" data-tab="entities">Ships</button>
+        <button class="tab-btn" data-tab="whatif">⚡ What-If</button>
+      </div>
+
+      <div id="tab-timeline" class="tab-pane active">
+        <div class="muted">Клик по шагу перематывает плеер на выбранную команду.</div>
+        <div id="cmdList" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+
+      <div id="tab-entities" class="tab-pane">
+        <div class="muted">Состояние объектов на текущем кадре:</div>
+        <div id="entityList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+
+      <div id="tab-whatif" class="tab-pane">
+        <label class="field-label" for="txtRulesOverride">Override game-rules.json (What-If):</label>
+        <textarea id="txtRulesOverride" class="code" placeholder="Вставьте альтернативный game-rules.json..."></textarea>
+        <button id="btnPreviewWhatIf" class="warn">⚡ Preview What-If Replay</button>
+        <hr style="border:none;border-top:1px solid var(--border);width:100%;margin:4px 0;" />
+        <label class="field-label" for="inputBranchId">Запустить живую ветку с текущего шага:</label>
+        <input id="inputBranchId" type="text" placeholder="new-game-id (e.g. branch-1)" />
+        <button id="btnBranchLive" class="primary">🚀 Branch Live Game Here</button>
+        <div class="muted">Перематывает матч до текущего шага и создаёт живую игру на сервере через POST /replay/branch.</div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    (() => {
+      const PALETTE = ["#38bdf8", "#fb923c", "#34d399", "#c084fc", "#facc15", "#f472b6"];
+      const ownerColor = new Map();
+      function colorFor(owner) {
+        const key = owner || "neutral";
+        if (!ownerColor.has(key)) {
+          ownerColor.set(key, PALETTE[ownerColor.size % PALETTE.length]);
+        }
+        return ownerColor.get(key);
+      }
+
+      const canvas = document.getElementById("arena");
+      const ctx = canvas.getContext("2d");
+      const scrubber = document.getElementById("scrubber");
+      const btnPlay = document.getElementById("btnPlay");
+      const selSpeed = document.getElementById("selSpeed");
+      const hudGame = document.getElementById("hudGame");
+      const hudStep = document.getElementById("hudStep");
+      const hudRules = document.getElementById("hudRules");
+      const hudZoom = document.getElementById("hudZoom");
+      const lblCurStep = document.getElementById("lblCurStep");
+      const lblMaxStep = document.getElementById("lblMaxStep");
+      const statusToast = document.getElementById("statusToast");
+      const cmdList = document.getElementById("cmdList");
+      const entityList = document.getElementById("entityList");
+      const txtRulesOverride = document.getElementById("txtRulesOverride");
+      const inputGameId = document.getElementById("inputGameId");
+      const inputBranchId = document.getElementById("inputBranchId");
+
+      const state = {
+        replayJson: "",
+        frames: [],
+        playhead: 0,
+        playing: false,
+        speed: 1,
+        lastTs: 0,
+        zoom: 1,
+        camX: 0,
+        camY: 0,
+        baseScale: 18,
+        dragging: false,
+        dragX: 0,
+        dragY: 0,
+        stars: Array.from({ length: 120 }, () => ({
+          x: Math.random(),
+          y: Math.random(),
+          r: Math.random() * 1.4 + 0.3,
+          a: Math.random() * 0.6 + 0.2
+        }))
+      };
+
+      function setStatus(msg, isError = false) {
+        statusToast.textContent = msg;
+        statusToast.className = isError ? "status-toast error" : "status-toast";
+      }
+
+      function readProp(item, name) {
+        const entry = item && item[name];
+        return entry ? entry.value : undefined;
+      }
+
+      function angleToRad(angleVal) {
+        if (!Array.isArray(angleVal) || angleVal.length < 2 || !angleVal[1]) return 0;
+        return (2 * Math.PI * angleVal[0]) / angleVal[1];
+      }
+
+      function lerpAngle(a, b, t) {
+        let diff = b - a;
+        while (diff > Math.PI) diff -= 2 * Math.PI;
+        while (diff < -Math.PI) diff += 2 * Math.PI;
+        return a + diff * t;
+      }
+
+      function fitCamera() {
+        if (!state.frames.length) return;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const f of state.frames) {
+          const items = f.snapshot.items || {};
+          for (const id of Object.keys(items)) {
+            const pos = readProp(items[id], "Position");
+            if (Array.isArray(pos) && pos.length >= 2) {
+              minX = Math.min(minX, pos[0]);
+              maxX = Math.max(maxX, pos[0]);
+              minY = Math.min(minY, pos[1]);
+              maxY = Math.max(maxY, pos[1]);
+            }
+          }
+        }
+        if (!isFinite(minX)) {
+          state.camX = 0; state.camY = 0; state.zoom = 1;
+          return;
+        }
+        state.camX = (minX + maxX) / 2;
+        state.camY = (minY + maxY) / 2;
+        const spanX = Math.max(16, (maxX - minX) + 12);
+        const spanY = Math.max(16, (maxY - minY) + 12);
+        const w = canvas.clientWidth || 800;
+        const h = canvas.clientHeight || 500;
+        const scale = Math.min(w / spanX, h / spanY);
+        state.baseScale = Math.max(4, scale);
+        state.zoom = 1;
+        hudZoom.textContent = "100%";
+      }
+
+      function renderTimeline() {
+        cmdList.innerHTML = "";
+        state.frames.forEach((f, idx) => {
+          const el = document.createElement("div");
+          el.className = "cmd-item";
+          el.dataset.index = String(idx);
+          const desc = f.command
+            ? `<strong>${f.command.type}</strong> · Ship #${f.command.game_item_id} <span class="muted">(${f.command.player_id || "sys"})</span>`
+            : `<strong>Initial Snapshot</strong> <span class="muted">(${Object.keys(f.snapshot.items || {}).length} entities)</span>`;
+          el.innerHTML = `<span class="step-pill">Step ${f.step}</span><div>${desc}</div>`;
+          el.addEventListener("click", () => {
+            state.playing = false;
+            btnPlay.textContent = "▶ Play";
+            state.playhead = idx;
+            syncUi();
+          });
+          cmdList.appendChild(el);
+        });
+      }
+
+      function renderEntities(frameIdx) {
+        entityList.innerHTML = "";
+        const frame = state.frames[frameIdx];
+        if (!frame) return;
+        const items = frame.snapshot.items || {};
+        for (const id of Object.keys(items)) {
+          const item = items[id];
+          const owner = readProp(item, "OwnerId") || "neutral";
+          const pos = readProp(item, "Position");
+          const ang = readProp(item, "Angle");
+          const speed = readProp(item, "Speed");
+          const card = document.createElement("div");
+          card.className = "entity-card";
+          card.innerHTML = `
+            <div class="entity-head">
+              <span><span class="dot" style="background:${colorFor(owner)}"></span>Entity #${id}</span>
+              <span class="muted">${owner}</span>
+            </div>
+            <div>Position: <strong>${Array.isArray(pos) ? `[${pos[0]}, ${pos[1]}]` : "—"}</strong></div>
+            <div>Angle: <strong>${Array.isArray(ang) ? `${ang[0]}/${ang[1]}` : "—"}</strong> · Speed: <strong>${speed ?? "—"}</strong></div>
+          `;
+          entityList.appendChild(card);
+        }
+      }
+
+      let lastRenderedIdx = -1;
+      function syncUi() {
+        const maxIdx = Math.max(0, state.frames.length - 1);
+        const curIdx = Math.min(maxIdx, Math.floor(state.playhead));
+        const frame = state.frames[curIdx];
+        scrubber.max = String(maxIdx);
+        scrubber.value = String(state.playhead);
+        if (frame) {
+          hudGame.textContent = frame.snapshot.game_id || "—";
+          hudStep.textContent = `${frame.step} / ${state.frames[maxIdx].step}`;
+          hudRules.textContent = `v${frame.snapshot.rules_version}`;
+          lblCurStep.textContent = `Step ${frame.step}`;
+          lblMaxStep.textContent = `Step ${state.frames[maxIdx].step}`;
+        }
+        if (curIdx !== lastRenderedIdx) {
+          lastRenderedIdx = curIdx;
+          const nodes = cmdList.children;
+          for (let i = 0; i < nodes.length; i++) {
+            nodes[i].classList.toggle("active", i === curIdx);
+          }
+          if (nodes[curIdx]) {
+            nodes[curIdx].scrollIntoView({ block: "nearest" });
+          }
+          renderEntities(curIdx);
+        }
+      }
+
+      function worldToScreen(wx, wy, w, h) {
+        const s = state.baseScale * state.zoom;
+        return [w / 2 + (wx - state.camX) * s, h / 2 - (wy - state.camY) * s];
+      }
+
+      function drawShip(sx, sy, rad, color, label, speed) {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(-rad);
+
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(-10, -8);
+        ctx.lineTo(-6, 0);
+        ctx.lineTo(-10, 8);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255,255,255,0.45)";
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(14 + Math.min(28, (speed || 1) * 4), 0);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "600 11px Inter, system-ui, sans-serif";
+        ctx.fillText(label, sx + 12, sy - 10);
+      }
+
+      function drawArena() {
+        const dpr = window.devicePixelRatio || 1;
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+          canvas.width = Math.floor(w * dpr);
+          canvas.height = Math.floor(h * dpr);
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        for (const st of state.stars) {
+          ctx.fillStyle = `rgba(226,232,240,${st.a})`;
+          ctx.beginPath();
+          ctx.arc(st.x * w, st.y * h, st.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const s = state.baseScale * state.zoom;
+        const gridStep = s >= 24 ? 2 : s >= 10 ? 5 : 10;
+        const minWx = Math.floor((state.camX - w / (2 * s)) / gridStep) * gridStep;
+        const maxWx = Math.ceil((state.camX + w / (2 * s)) / gridStep) * gridStep;
+        const minWy = Math.floor((state.camY - h / (2 * s)) / gridStep) * gridStep;
+        const maxWy = Math.ceil((state.camY + h / (2 * s)) / gridStep) * gridStep;
+
+        ctx.lineWidth = 1;
+        for (let gx = minWx; gx <= maxWx; gx += gridStep) {
+          const [sx] = worldToScreen(gx, 0, w, h);
+          ctx.strokeStyle = gx === 0 ? "rgba(56,189,248,0.28)" : "rgba(148,163,184,0.08)";
+          ctx.beginPath();
+          ctx.moveTo(sx, 0);
+          ctx.lineTo(sx, h);
+          ctx.stroke();
+        }
+        for (let gy = minWy; gy <= maxWy; gy += gridStep) {
+          const [, sy] = worldToScreen(0, gy, w, h);
+          ctx.strokeStyle = gy === 0 ? "rgba(56,189,248,0.28)" : "rgba(148,163,184,0.08)";
+          ctx.beginPath();
+          ctx.moveTo(0, sy);
+          ctx.lineTo(w, sy);
+          ctx.stroke();
+        }
+
+        if (!state.frames.length) return;
+        const maxIdx = state.frames.length - 1;
+        const idx0 = Math.min(maxIdx, Math.floor(state.playhead));
+        const idx1 = Math.min(maxIdx, idx0 + 1);
+        const frac = state.playhead - idx0;
+
+        const items0 = state.frames[idx0].snapshot.items || {};
+        const items1 = state.frames[idx1].snapshot.items || {};
+
+        for (const id of Object.keys(items0)) {
+          const owner = readProp(items0[id], "OwnerId") || "neutral";
+          const col = colorFor(owner);
+
+          ctx.beginPath();
+          let started = false;
+          for (let k = 0; k <= idx0; k++) {
+            const p = readProp(state.frames[k].snapshot.items?.[id], "Position");
+            if (Array.isArray(p) && p.length >= 2) {
+              const [tx, ty] = worldToScreen(p[0], p[1], w, h);
+              if (!started) { ctx.moveTo(tx, ty); started = true; } else { ctx.lineTo(tx, ty); }
+            }
+          }
+          const p0 = readProp(items0[id], "Position") || [0, 0];
+          const p1 = readProp(items1[id], "Position") || p0;
+          const curX = p0[0] + (p1[0] - p0[0]) * frac;
+          const curY = p0[1] + (p1[1] - p0[1]) * frac;
+          const [sx, sy] = worldToScreen(curX, curY, w, h);
+          if (started) {
+            ctx.lineTo(sx, sy);
+            ctx.strokeStyle = col + "66";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+
+          const a0 = angleToRad(readProp(items0[id], "Angle"));
+          const a1 = angleToRad(readProp(items1[id], "Angle"));
+          const rad = lerpAngle(a0, a1, frac);
+          const speed = readProp(items0[id], "Speed");
+          drawShip(sx, sy, rad, col, `#${id} (${owner})`, speed);
+        }
+      }
+
+      function tick(ts) {
+        if (state.playing && state.frames.length > 1) {
+          const dt = state.lastTs ? Math.min(0.1, (ts - state.lastTs) / 1000) : 0;
+          state.playhead += dt * state.speed * 1.4;
+          if (state.playhead >= state.frames.length - 1) {
+            state.playhead = state.frames.length - 1;
+            state.playing = false;
+            btnPlay.textContent = "▶ Play";
+          }
+          syncUi();
+        }
+        state.lastTs = ts;
+        drawArena();
+        requestAnimationFrame(tick);
+      }
+
+      async function loadFramesFromReplay(replayJson, rulesOverride = null, autoPlay = true) {
+        const payload = { replay_json: replayJson };
+        if (rulesOverride && rulesOverride.trim().length > 0) {
+          payload.rules_config_override = rulesOverride;
+        }
+        const res = await fetch("/replay/frames", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          const err = await res.text();
+          setStatus(`Ошибка загрузки кадров (${res.status}): ${err}`, true);
+          return false;
+        }
+        const data = await res.json();
+        state.replayJson = replayJson;
+        state.frames = data.frames || [];
+        state.playhead = 0;
+        lastRenderedIdx = -1;
+        if (state.frames.length && state.frames[0].snapshot.rules_config && !rulesOverride) {
+          try {
+            txtRulesOverride.value = JSON.stringify(JSON.parse(state.frames[0].snapshot.rules_config), null, 2);
+          } catch {
+            txtRulesOverride.value = state.frames[0].snapshot.rules_config;
+          }
+        }
+        fitCamera();
+        renderTimeline();
+        syncUi();
+        state.playing = autoPlay && state.frames.length > 1;
+        btnPlay.textContent = state.playing ? "⏸ Pause" : "▶ Play";
+        setStatus(`Загружено ${state.frames.length} кадров (${Math.max(0, state.frames.length - 1)} команд).`);
+        return true;
+      }
+
+      document.getElementById("btnDemo").addEventListener("click", async () => {
+        setStatus("Генерация демо-матча...");
+        const res = await fetch("/replay/demo", { method: "POST" });
+        if (!res.ok) { setStatus(`Ошибка demo (${res.status})`, true); return; }
+        const replayJson = await res.text();
+        inputGameId.value = "demo-match";
+        await loadFramesFromReplay(replayJson, null, true);
+      });
+
+      document.getElementById("btnLoadGame").addEventListener("click", async () => {
+        const id = inputGameId.value.trim();
+        if (!id) { setStatus("Введите gameId.", true); return; }
+        const res = await fetch(`/replay/${encodeURIComponent(id)}`);
+        if (!res.ok) { setStatus(`Реплей '${id}' не найден (${res.status}).`, true); return; }
+        const replayJson = await res.text();
+        await loadFramesFromReplay(replayJson, null, true);
+      });
+
+      document.getElementById("btnUpload").addEventListener("click", () => document.getElementById("fileReplay").click());
+      document.getElementById("fileReplay").addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        await loadFramesFromReplay(text, null, true);
+      });
+
+      document.getElementById("btnExport").addEventListener("click", () => {
+        if (!state.replayJson) { setStatus("Нет загруженного реплея для экспорта.", true); return; }
+        const blob = new Blob([state.replayJson], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${hudGame.textContent || "match"}.replay.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+
+      btnPlay.addEventListener("click", () => {
+        if (!state.frames.length) return;
+        if (state.playhead >= state.frames.length - 1) state.playhead = 0;
+        state.playing = !state.playing;
+        btnPlay.textContent = state.playing ? "⏸ Pause" : "▶ Play";
+      });
+      document.getElementById("btnStart").addEventListener("click", () => { state.playing = false; btnPlay.textContent = "▶ Play"; state.playhead = 0; syncUi(); });
+      document.getElementById("btnEnd").addEventListener("click", () => { state.playing = false; btnPlay.textContent = "▶ Play"; state.playhead = Math.max(0, state.frames.length - 1); syncUi(); });
+      document.getElementById("btnPrev").addEventListener("click", () => { state.playing = false; btnPlay.textContent = "▶ Play"; state.playhead = Math.max(0, Math.floor(state.playhead) - 1); syncUi(); });
+      document.getElementById("btnNext").addEventListener("click", () => { state.playing = false; btnPlay.textContent = "▶ Play"; state.playhead = Math.min(Math.max(0, state.frames.length - 1), Math.floor(state.playhead) + 1); syncUi(); });
+      document.getElementById("btnFit").addEventListener("click", fitCamera);
+      selSpeed.addEventListener("change", () => { state.speed = parseFloat(selSpeed.value) || 1; });
+      scrubber.addEventListener("input", () => {
+        state.playing = false;
+        btnPlay.textContent = "▶ Play";
+        state.playhead = parseFloat(scrubber.value) || 0;
+        syncUi();
+      });
+
+      document.getElementById("btnPreviewWhatIf").addEventListener("click", async () => {
+        if (!state.replayJson) { setStatus("Сначала загрузите реплей.", true); return; }
+        const ok = await loadFramesFromReplay(state.replayJson, txtRulesOverride.value, true);
+        if (ok) {
+          setStatus("What-If реплей пересчитан с новыми правилами!");
+        }
+      });
+
+      document.getElementById("btnBranchLive").addEventListener("click", async () => {
+        if (!state.replayJson || !state.frames.length) { setStatus("Сначала загрузите реплей.", true); return; }
+        const newId = inputBranchId.value.trim();
+        if (!newId) { setStatus("Укажите new-game-id для новой ветки.", true); return; }
+        const curIdx = Math.min(state.frames.length - 1, Math.floor(state.playhead));
+        const toStep = state.frames[curIdx].step;
+        const payload = { replay_json: state.replayJson, to_step: toStep, new_game_id: newId };
+        if (txtRulesOverride.value.trim().length > 0) {
+          payload.rules_config_override = txtRulesOverride.value;
+        }
+        const res = await fetch("/replay/branch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          setStatus(`Branch ошибка (${res.status}): ${await res.text()}`, true);
+          return;
+        }
+        setStatus(`Живая игра '${newId}' запущена с шага ${toStep}!`);
+      });
+
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+          document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+          btn.classList.add("active");
+          document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+        });
+      });
+
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        state.zoom = Math.max(0.25, Math.min(6, state.zoom * factor));
+        hudZoom.textContent = `${Math.round(state.zoom * 100)}%`;
+      }, { passive: false });
+
+      canvas.addEventListener("mousedown", (e) => { state.dragging = true; state.dragX = e.clientX; state.dragY = e.clientY; });
+      window.addEventListener("mouseup", () => { state.dragging = false; });
+      window.addEventListener("mousemove", (e) => {
+        if (!state.dragging) return;
+        const s = state.baseScale * state.zoom;
+        state.camX -= (e.clientX - state.dragX) / s;
+        state.camY += (e.clientY - state.dragY) / s;
+        state.dragX = e.clientX;
+        state.dragY = e.clientY;
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        if (e.code === "Space") { e.preventDefault(); btnPlay.click(); }
+        if (e.code === "ArrowLeft") { document.getElementById("btnPrev").click(); }
+        if (e.code === "ArrowRight") { document.getElementById("btnNext").click(); }
+      });
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

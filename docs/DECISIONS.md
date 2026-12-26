@@ -310,3 +310,27 @@
   1. Add an explicit **«Политика `if` (`ПЗ_7`)»** acceptance check to Specs `05` and `06` so `csharp-developer` and `code-reviewer-qa` reject new state/mode `if`s during implementation.
   2. Create mini-spec `docs/designs/06b-state-if-refactoring.md` covering targeted GoF `State` / dictionary-dispatch refactoring of existing Specs `03`–`04` hotspots (Priority 1: `ServerThreadLoopCommand`, `GameQuantumCommand`/`GameQuantumState`, `GameProxy`, `TransferHttpRequestBuilder`, `ServerRegisterController`, `RegisterIoCDependencyEndpointGameBase`; Priority 2 optional: `Transactions/` `ITransactionModeState`), preserving `INV-1..INV-9`, zero edits to frozen `origin/main` commands (`CheckCollisionCommand`, `MoveCommand`, `AuthorizeCommand`), and 100%/100% Coverlet coverage.
 * **Consequences & Invariants:** Satisfies `INV-1..INV-9`, prepares 5+ textbook GoF `State` examples for oral defense, and keeps `100%/100%` Coverlet coverage. Updates `docs/designs/05-gameplay-collisions-and-e2e.md` and `docs/designs/06-auth-spectator-and-control-api.md`; creates `docs/designs/06b-state-if-refactoring.md`.
+
+---
+
+## D-030 — Deterministic Match Replay, Time-Travel Seek & "What-If" Rule Branching (2026-12-26)
+* **Status:** Accepted (`Integrates PR #78 / cbb37b6 into SpaceBattle.Server/Replay/ per D-025`)
+* **Context / Task Prompt:** Port Chaizee's deterministic match replay, time-travel seek, and "What-If" rule branching feature from PR `#78` (`cbb37b6`) onto `main`, placing replay types in `SpaceBattle.Server/Replay/` alongside `SpaceBattle.Server/Transfer/` (`D-025`) and keeping compatibility with Specs `05`/`06` (`Game.Actions.Registry`, `RegisterIoCDependencyGameState`, `IMessageAuthorizationPolicy`).
+* **Options Considered:**
+  1. **Option A (Chosen):** Place the 9 replay classes in `SpaceBattle.Server/Replay/` (`namespace SpaceBattle.Server`), record messages via transactional `ITransactionParticipant` (`TransactionalReplayRecorder`) and a `Game.Message.Authorize` decorator (`RecordMessageCommand`), wire `RegisterIoCDependencyReplay` in `ServerRegisterController`, and auto-attach `"Replay.Start"` to every game created via `POST /games` or `POST /games/from-text`.
+  2. **Option B (Rejected):** Place replay types in `SpaceBattle.Lib/Replay/` (violates `D-025` consolidation of server-host subsystems in `SpaceBattle.Server/`).
+  3. **Option C (Rejected):** Edit `InterpretMessageCommand` or `Game` directly to log commands (violates `INV-3` Open-Closed Principle).
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** Satisfies `INV-1`, `INV-2` (0 `switch`), `INV-3` (pure `git A` extension), `INV-5` (`IMatchReplayRecording`), `INV-7` (`depth == 4`, thread-safe export), `INV-8` (100% line/branch coverage, 0 comments, 0 `record`), and `INV-9`. Affects `docs/designs/06-match-replay-and-time-travel.md`.
+
+---
+
+## D-031 — Interactive Match Replay Viewer (`POST /replay/frames`, `POST /replay/demo`, HTML5 Canvas `GET /replay/viewer`) (2026-12-26)
+* **Status:** Accepted (`Extends D-030`)
+* **Context / Task Prompt:** `D-030` provides single-step `POST /replay/seek` and `POST /replay/branch`, but watching an entire recorded match interactively (play/pause, timeline scrubbing, speed control, smooth 60 FPS ship animation, command log, and live "What-If" rule comparison) requires full frame-by-frame timeline generation in one deterministic pass plus a zero-dependency browser viewer.
+* **Options Considered:**
+  1. **Option A (Chosen):** Add `ReplayFrame` + `ReplayFramesResponse` DTOs and `MatchReplayBuilder.ReplayToFrames` (`"Replay.Frames"` in L2A, sharing the exact isolated L4 `GameScope` runner with `ReplayToSnapshot`) producing all `step 0..N` snapshots in one deterministic pass; expose `POST /replay/frames`, `POST /replay/demo`, and `GET /replay/viewer` serving a self-contained HTML5 Canvas SPA (`Assets/replay-viewer.html` copied next to the server assembly).
+  2. **Option B (Rejected):** Add a separate frontend build pipeline inside `SpaceBattle.Server` (violates simplicity and complicates CI).
+  3. **Option C (Rejected):** Call `POST /replay/seek` repeatedly from the browser for every step (O(N²) replay work and jerky scrubbing).
+* **Decision:** Adopt **Option A**.
+* **Consequences & Invariants:** Satisfies `INV-1..INV-9` (0 `switch`, 0 `record`, 0 comments, 0 edits to core commands or `ApiRouter`, 100%/100% line & branch Coverlet). Updates `docs/designs/06-match-replay-and-time-travel.md`.
