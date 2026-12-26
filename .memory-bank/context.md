@@ -32,13 +32,12 @@ Binaries are carried over from the course base package without decompilation or 
   * `SpaceBattle.Server` root: `Program` → `ServerBootstrap` + `ServerRegisterController` (`ServerRuntimeContext`, `ServerOptions`, `ServerExceptionRecording`, isolated L2A `serverScope` + L2B `GameBaseScope_vN` at `depth == 4`, `--plugins-dir`).
 * **Deadlock-free `GameProxy`, 2-process HTTP migration & `ServerSnapshot` (`SpaceBattle.Server/Transfer/`, `D-005`, `D-014`, `D-018`–`D-021`, `D-025`):**
   * Single `SpaceBattle.Server/Transfer/` layer (`namespace SpaceBattle.Server`; zero `SpaceBattle.Lib/Transfer/`): `GameProxy` (`TryPeek -> TryReceive -> TryDequeue`, `2*T` quarantine `"Game.Transfer.Quarantine"`), `GameSnapshot` v2 + `ActiveActionRegistry`, `RegisterIoCDependencyTransferableGame` (`"Game.Create.Transferable"`, `"Game.Restore"`, `"Game.Transfer.Remote"`, `"Server.Snapshot.{Store,Capture,Restore}"`), `HttpGameTransferTransport`, `AsyncChannelCommandReceiverFactory`, `AtomicSnapshotFileStore`, `TransferHttpRequestBuilder`, exposed via `MigrationController` (`POST /migrate/{start,import,forward}`) and `AdminController` (`POST /admin/shutdown?snapshotPath=...`).
-* **Not implemented yet (Specs `05`–`07` in `docs/designs/`):** collision matrix + fuel/destroy/victory gameplay + E2E (`05`, aligned with `D-023..D-026`), HMAC auth/roles + `State`-driven spectator mode + Control API + `/metrics` (`06`, `D-027`), core `if`/GoF `State` refactoring (`06b`, `D-029`), Vue 3 dashboard + `start-cluster.sh` (`07`, `D-028`, design-only).
+* **Implemented Specs `05`–`07`:** collision matrix + fuel/destroy/victory gameplay + E2E (`05`, `D-026`), HMAC auth/roles + `State`-driven spectator mode + Control API + `/metrics` (`06`, `D-027`), core `if`/GoF `State` refactoring (`06b`, `D-029`), standalone Vue 3 + Vite + Canvas dashboard in `dashboard/` + `scripts/start-cluster.sh` (`07`, `D-028`).
 * **Course lecture context:** `контекст/транскрипт ПЗ/ПЗ_7_паттерн_state.md` (GoF `State` as DFA, zero-parameter `Next()`, eliminating `if`s, LL(1) grammars).
 
 ## 4. Harness & Status
 * Architectural invariants (`INV-1..INV-9`): [`.agents/rules/ooand-invariants.md`](../.agents/rules/ooand-invariants.md) (`always_on`).
 * Workflow: `docs/DECISIONS.md` (`egm-brainstorm`) → `docs/designs/<slug>.md` (`egm-draft`/`egm-review`/`egm-resolve`) → TDD (`csharp-developer`) → `adversarial-skeptic` + `spec-review` (`code-reviewer-qa`).
-* Legacy unmerged remote branches for manual triage: `origin/feature/5lab`, `origin/feature/4lab_3`, `origin/feature/IsCollision`, `origin/feature/collision-data-processor`.
 * `main` is protected by ruleset `auto merge`: changes only via PR, 0 required approvals, required check `build-test-coverage` (strict).
 * [x] Archived 1st-semester `main` to `archive` and deployed team harness in `main` (`D-001`).
 * [x] Remediated `ooand-lint-gate` & `dotnet format` violations (`D-002`, `docs/designs/linter-compliance-cleanup.md`).
@@ -46,3 +45,6 @@ Binaries are carried over from the course base package without decompilation or 
 * [x] Implemented Spec `02` — declarative JSON & text rules (`D-022`), Kahn `"A before B"` `MacroCommand`, 4-level scope tree, lock-free plugin hot-reload (PR `#75`).
 * [x] Implemented Spec `03` — MVC Kestrel WebSocket host (`D-023`, `D-024`), $O(1)$ routing, non-blocking step validation, throughput benchmarks (PR `#76`).
 * [x] Implemented Spec `04` — consolidated `SpaceBattle.Server/Transfer/` + `MigrationController` (`D-025`), deadlock-free `GameProxy`, 2-process HTTP migration (`2*T` quarantine), quiesced `ServerSnapshot`, and full 2PC game transactions (PR `#77`).
+* [x] Implemented Spec `05` — collisions, 2PC `SectorGrid`, fuel/ammo/combat/victory GoF `State`, E2E (PR `#79`).
+* [x] Implemented Spec `06` + `06b` — HMAC auth/roles, `State`-driven spectator mode, Control API, `/metrics`, GoF `State` refactoring (PR `#81`).
+* [x] Implemented Spec `07` — Vue 3 + Vite + TypeScript + Canvas dashboard (`dashboard/`) and `scripts/start-cluster.sh` (`D-028`).
