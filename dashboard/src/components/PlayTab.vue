@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { createGame, createGameFromText, getReplay, loginUser } from '../api/client'
+import { createGame, getReplay, loginUser } from '../api/client'
 import { ensureBotAccount, TurnBasedBotClient } from '../api/botSimulation'
 import { decodeEntities, GameSocketClient, type ConnectionState } from '../api/gameSocket'
-import { extractActionsFromRulesJson } from '../api/rulesInspector'
+import { compileRussianDslWithShips, extractActionsFromRulesJson } from '../api/rulesInspector'
 import {
   buildLowFuelRulesJson,
   buildNoWeaponsRulesJson,
@@ -50,6 +50,7 @@ let awaitingHumanStep: number | null = null
 let awaitingBotStep: number | null = null
 let botDelayTimer: ReturnType<typeof setTimeout> | null = null
 let botFallbackTimer: ReturnType<typeof setTimeout> | null = null
+let humanFallbackTimer: ReturnType<typeof setTimeout> | null = null
 
 const playerOwner = computed(() => session.state.userId ?? session.state.username ?? 'player-1')
 
@@ -128,6 +129,10 @@ function clearTurnTimers(): void {
   if (botFallbackTimer !== null) {
     clearTimeout(botFallbackTimer)
     botFallbackTimer = null
+  }
+  if (humanFallbackTimer !== null) {
+    clearTimeout(humanFallbackTimer)
+    humanFallbackTimer = null
   }
 }
 
@@ -213,6 +218,7 @@ const socketClient = new GameSocketClient({
         awaitingBotStep === null &&
         !gameOver.value
       ) {
+        clearTurnTimers()
         awaitingHumanStep = null
         turn.value = 'player'
       }
@@ -297,12 +303,19 @@ async function handleStartGame(): Promise<void> {
     let resolvedActions: DynamicActionSpec[]
 
     if (createMode.value === 'dsl') {
-      const created = await createGameFromText(baseUrl, dslText.value, undefined, session.state.token)
-      createdGameId = created.game_id
-      resolvedActions = await loadMatchActions(
-        createdGameId,
-        buildPresetRules(activePreset.value, playerOwner.value, nova.user_id)
+      const compiledRules = compileRussianDslWithShips(dslText.value, playerOwner.value, nova.user_id)
+      const created = await createGame(
+        baseUrl,
+        {
+          game_id: null,
+          rules_json: compiledRules,
+          thread_index: 0,
+          command_limit: 1000
+        },
+        session.state.token
       )
+      createdGameId = created.game_id
+      resolvedActions = await loadMatchActions(createdGameId, compiledRules)
     } else {
       const matchRules = rulesEditedManually.value
         ? rulesJson.value
@@ -362,6 +375,20 @@ function sendPlayerCommand(commandType: PlayerCommandType): void {
   }
   awaitingHumanStep = currentStep
   turn.value = 'bot'
+  if (humanFallbackTimer !== null) {
+    clearTimeout(humanFallbackTimer)
+  }
+  humanFallbackTimer = setTimeout(() => {
+    humanFallbackTimer = null
+    if (awaitingHumanStep === currentStep && !gameOver.value && activeGameId.value) {
+      awaitingHumanStep = null
+      turn.value = 'player'
+      notice.value = {
+        kind: 'error',
+        text: 'Команда не выполнена сервером (проверьте топливо, боезапас или правила).'
+      }
+    }
+  }, 1500)
 }
 
 function onKeyDown(event: KeyboardEvent): void {
@@ -499,7 +526,6 @@ onBeforeUnmount(() => {
       <section class="panel">
         <div class="play-stage-bar">
           <span class="turn-badge" :class="turnBadge.variant">{{ turnBadge.text }}</span>
-          <span v-if="activeGameId" class="badge mono">Шаг {{ step }}</span>
         </div>
 
         <SpaceCanvas

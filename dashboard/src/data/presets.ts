@@ -59,20 +59,27 @@ const SHOOT_ACTION = {
   ]
 }
 
+export function buildDefaultMatchEntities(
+  primaryOwnerId?: string | null,
+  secondaryOwnerId?: string | null
+) {
+  const owner = primaryOwnerId || 'player-1'
+  const secondOwner = secondaryOwnerId || 'player-2'
+  return [
+    buildShipEntity(1, owner, [3, 10], [0, 8], 2),
+    buildShipEntity(2, secondOwner, [15, 10], [4, 8], 1),
+    buildShipEntity(3, secondOwner, [15, 14], [4, 8], 1)
+  ]
+}
+
 export function buildStandardMatchRulesJson(
   primaryOwnerId?: string | null,
   secondaryOwnerId?: string | null
 ): string {
-  const owner = primaryOwnerId || 'player-1'
-  const secondOwner = secondaryOwnerId || 'player-2'
   return JSON.stringify(
     {
       version: '1.0.0',
-      entities: [
-        buildShipEntity(1, owner, [3, 10], [0, 8], 2),
-        buildShipEntity(2, secondOwner, [15, 10], [4, 8], 1),
-        buildShipEntity(3, secondOwner, [15, 14], [4, 8], 1)
-      ],
+      entities: buildDefaultMatchEntities(primaryOwnerId, secondaryOwnerId),
       actions: {
         Move: MOVE_ACTION,
         Rotate: ROTATE_ACTION,
@@ -161,6 +168,13 @@ export const RUSSIAN_DSL_PRESET = [
   '',
   'Корабль может ДвигатьсяПоПрямой, Вращаться, Стрелять',
   'Ракета может ДвигатьсяПоПрямой',
-  'ДвигатьсяПоПрямой включает Move, BurnFuel',
-  'BurnFuel до Move'
+  'ДвигатьсяПоПрямой включает CheckFuel, BurnFuel, Move, UpdateSector, CheckSectorCollisions',
+  'Вращаться включает Rotate',
+  'Стрелять включает CheckAmmo, ConsumeAmmo, SpawnEntity',
+  'CheckFuel до BurnFuel',
+  'BurnFuel до Move',
+  'Move до UpdateSector',
+  'UpdateSector до CheckSectorCollisions',
+  'CheckAmmo до ConsumeAmmo',
+  'ConsumeAmmo до SpawnEntity'
 ].join('\n')
