@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { buildWebSocketUrl, decodeEntities, parseServerFrame } from '../api/gameSocket'
+import {
+  buildWebSocketUrl,
+  decodeEntities,
+  decodeSnapshotEntities,
+  parseServerFrame
+} from '../api/gameSocket'
 
 describe('parseServerFrame', () => {
   it('parses state frame', () => {
@@ -95,5 +100,36 @@ describe('parseServerFrame', () => {
   it('builds ws url with query params', () => {
     const url = buildWebSocketUrl('http://127.0.0.1:5001/', 'g-1', 'player', 'tok')
     expect(url).toBe('ws://127.0.0.1:5001/ws?gameId=g-1&mode=player&token=tok')
+  })
+
+  it('decodes replay GameSnapshot items identically to WebSocket state objects', () => {
+    const entities = decodeSnapshotEntities({
+      items: {
+        '7': {
+          ObjectType: { type: 'System.String', value: 'Ship' },
+          OwnerId: { type: 'System.String', value: 'player-2' },
+          Position: { type: 'SpaceBattle.Lib.Vector', value: [10, 12] },
+          Angle: { type: 'SpaceBattle.Lib.Angle', value: [1, 8] },
+          Fuel: { type: 'System.Int32', value: 40 },
+          Ammo: { type: 'System.Int32', value: 3 },
+          IsAlive: { type: 'System.Boolean', value: true }
+        }
+      }
+    })
+
+    expect(entities).toEqual([
+      {
+        id: '7',
+        objectType: 'Ship',
+        ownerId: 'player-2',
+        x: 10,
+        y: 12,
+        angleNumerator: 1,
+        angleDenominator: 8,
+        fuel: 40,
+        ammo: 3,
+        isAlive: true
+      }
+    ])
   })
 })

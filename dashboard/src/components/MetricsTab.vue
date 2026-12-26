@@ -70,7 +70,7 @@ async function poll(): Promise<void> {
       }
     ].slice(-60)
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Failed to fetch metrics'
+    error.value = err instanceof Error ? err.message : 'Не удалось получить метрики'
   }
 }
 
@@ -90,66 +90,66 @@ onBeforeUnmount(() => {
   <div class="stack">
     <div v-if="error" class="notice error">{{ error }}</div>
 
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Messages / sec</div>
+    <div class="kpi-strip">
+      <div class="kpi-cell">
+        <div class="kpi-label">Сообщений в секунду</div>
         <div class="kpi-value">{{ currentMsgRate.toFixed(1) }}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Total Messages</div>
+      <div class="kpi-cell">
+        <div class="kpi-label">Всего сообщений</div>
         <div class="kpi-value">{{ metrics?.spacebattle_messages_total ?? 0 }}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Active Games</div>
+      <div class="kpi-cell">
+        <div class="kpi-label">Активных матчей</div>
         <div class="kpi-value">{{ metrics?.spacebattle_active_games ?? 0 }}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Queue Depth</div>
+      <div class="kpi-cell">
+        <div class="kpi-label">Глубина очереди</div>
         <div class="kpi-value">{{ metrics?.spacebattle_queue_depth ?? 0 }}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Spectators</div>
+      <div class="kpi-cell">
+        <div class="kpi-label">Зрители</div>
         <div class="kpi-value">{{ metrics?.spacebattle_spectators_total ?? 0 }}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Errors</div>
+      <div class="kpi-cell">
+        <div class="kpi-label">Ошибки</div>
         <div class="kpi-value">{{ metrics?.spacebattle_errors_total ?? 0 }}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Migrations</div>
+      <div class="kpi-cell">
+        <div class="kpi-label">Миграции</div>
         <div class="kpi-value">{{ metrics?.spacebattle_migrations_total ?? 0 }}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Hot Reloads</div>
+      <div class="kpi-cell">
+        <div class="kpi-label">Горячие обновления</div>
         <div class="kpi-value">{{ metrics?.spacebattle_hot_reloads_total ?? 0 }}</div>
       </div>
     </div>
 
     <div class="grid-2">
       <section class="chart-card">
-        <h3>Messages / sec (60s)</h3>
+        <h3>Сообщений в секунду (60 с)</h3>
         <svg class="chart-svg" viewBox="0 0 360 120" preserveAspectRatio="none">
-          <polyline fill="none" stroke="#38bdf8" stroke-width="2" :points="msgRatePoints" />
+          <polyline fill="none" stroke="var(--accent)" stroke-width="2" :points="msgRatePoints" />
         </svg>
       </section>
       <section class="chart-card">
-        <h3>Queue Depth (60s)</h3>
+        <h3>Глубина очереди (60 с)</h3>
         <svg class="chart-svg" viewBox="0 0 360 120" preserveAspectRatio="none">
-          <polyline fill="none" stroke="#f59e0b" stroke-width="2" :points="queueDepthPoints" />
+          <polyline fill="none" stroke="var(--warn)" stroke-width="2" :points="queueDepthPoints" />
         </svg>
       </section>
       <section class="chart-card">
-        <h3>Errors Total (60s)</h3>
+        <h3>Всего ошибок (60 с)</h3>
         <svg class="chart-svg" viewBox="0 0 360 120" preserveAspectRatio="none">
-          <polyline fill="none" stroke="#ef4444" stroke-width="2" :points="errorPoints" />
+          <polyline fill="none" stroke="var(--err)" stroke-width="2" :points="errorPoints" />
         </svg>
       </section>
     </div>
 
-    <section class="panel">
-      <h2>Recent Exceptions ({{ cluster?.recent_exceptions.length ?? 0 }})</h2>
-      <div v-if="!cluster || cluster.recent_exceptions.length === 0" class="muted">
-        No exceptions recorded on {{ session.state.activeNodeUrl }}.
+    <section class="panel stack">
+      <h2>Последние исключения ({{ cluster?.recent_exceptions.length ?? 0 }})</h2>
+      <div v-if="!cluster || cluster.recent_exceptions.length === 0" class="muted" style="font-size: 13px">
+        На узле {{ session.state.activeNodeUrl }} исключения не зафиксированы.
       </div>
       <div v-else class="event-log">
         <div v-for="(item, idx) in cluster.recent_exceptions" :key="idx">

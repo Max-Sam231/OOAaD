@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { createAdmin, getClusterState, hotReloadPlugins, listUsers, loginUser, registerUser } from '../api/client'
 import { useSession } from '../composables/useSession'
-import type { UserSummaryDto } from '../types/api'
+import type { UserRole, UserSummaryDto } from '../types/api'
 
 const session = useSession()
 
@@ -18,6 +18,12 @@ const scopeVersion = ref<number | null>(null)
 const users = ref<UserSummaryDto[]>([])
 const notice = ref<{ kind: 'error' | 'success'; text: string } | null>(null)
 
+function roleLabel(role: UserRole): string {
+  if (role === 'Admin') return 'Администратор'
+  if (role === 'Player') return 'Игрок'
+  return 'Зритель'
+}
+
 async function refreshAdminData(): Promise<void> {
   try {
     const state = await getClusterState(session.state.activeNodeUrl, session.state.token)
@@ -32,7 +38,10 @@ async function refreshAdminData(): Promise<void> {
   try {
     users.value = await listUsers(session.state.activeNodeUrl, session.state.token)
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Failed to load users' }
+    notice.value = {
+      kind: 'error',
+      text: err instanceof Error ? err.message : 'Не удалось загрузить пользователей'
+    }
   }
 }
 
@@ -41,10 +50,13 @@ async function handleLogin(): Promise<void> {
   try {
     const auth = await loginUser(session.state.activeNodeUrl, loginUsername.value, loginPassword.value)
     session.setAuth(auth)
-    notice.value = { kind: 'success', text: `Signed in as ${auth.username} (${auth.role}).` }
+    notice.value = {
+      kind: 'success',
+      text: `Выполнен вход: ${auth.username} (${roleLabel(auth.role)}).`
+    }
     await refreshAdminData()
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Login failed' }
+    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Ошибка входа' }
   }
 }
 
@@ -58,16 +70,19 @@ async function handleRegister(): Promise<void> {
       registerRole.value
     )
     session.setAuth(auth)
-    notice.value = { kind: 'success', text: `Registered ${auth.username} (${auth.role}).` }
+    notice.value = {
+      kind: 'success',
+      text: `Зарегистрирован пользователь ${auth.username} (${roleLabel(auth.role)}).`
+    }
     await refreshAdminData()
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Registration failed' }
+    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Ошибка регистрации' }
   }
 }
 
 async function handleCreateAdmin(): Promise<void> {
   if (!session.state.token) {
-    notice.value = { kind: 'error', text: 'Admin token required.' }
+    notice.value = { kind: 'error', text: 'Требуется токен администратора.' }
     return
   }
   notice.value = null
@@ -78,18 +93,21 @@ async function handleCreateAdmin(): Promise<void> {
       newAdminPassword.value,
       session.state.token
     )
-    notice.value = { kind: 'success', text: `Created/promoted admin ${auth.username}.` }
+    notice.value = { kind: 'success', text: `Администратор ${auth.username} создан или повышен.` }
     newAdminUsername.value = ''
     newAdminPassword.value = ''
     await refreshAdminData()
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Create admin failed' }
+    notice.value = {
+      kind: 'error',
+      text: err instanceof Error ? err.message : 'Не удалось создать администратора'
+    }
   }
 }
 
 async function handleHotReload(): Promise<void> {
   if (!session.state.token) {
-    notice.value = { kind: 'error', text: 'Admin token required.' }
+    notice.value = { kind: 'error', text: 'Требуется токен администратора.' }
     return
   }
   notice.value = null
@@ -98,10 +116,13 @@ async function handleHotReload(): Promise<void> {
     await refreshAdminData()
     notice.value = {
       kind: 'success',
-      text: `Plugins reloaded. Active scope: GameBaseScope_v${scopeVersion.value ?? '?'}`
+      text: `Плагины перезагружены. Активный scope: GameBaseScope_v${scopeVersion.value ?? '?'}`
     }
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Hot reload failed' }
+    notice.value = {
+      kind: 'error',
+      text: err instanceof Error ? err.message : 'Ошибка горячей перезагрузки'
+    }
   }
 }
 
@@ -116,98 +137,102 @@ onMounted(() => {
 
     <div class="grid-2">
       <section class="panel stack">
-        <h2>Login</h2>
+        <h2>Вход</h2>
         <div class="field">
-          <label for="login-user">Username</label>
+          <label for="login-user">Имя пользователя</label>
           <input id="login-user" v-model="loginUsername" autocomplete="username" />
         </div>
         <div class="field">
-          <label for="login-pass">Password</label>
+          <label for="login-pass">Пароль</label>
           <input id="login-pass" v-model="loginPassword" type="password" autocomplete="current-password" />
         </div>
         <div class="row">
-          <button type="button" class="primary" @click="handleLogin">Sign In</button>
-          <button v-if="session.isAuthenticated.value" type="button" @click="session.logout(); refreshAdminData()">
-            Logout
+          <button type="button" class="primary" @click="handleLogin">Войти</button>
+          <button
+            v-if="session.isAuthenticated.value"
+            type="button"
+            @click="session.logout(); refreshAdminData()"
+          >
+            Выйти
           </button>
         </div>
       </section>
 
       <section class="panel stack">
-        <h2>Register</h2>
+        <h2>Регистрация</h2>
         <div class="field">
-          <label for="reg-user">Username</label>
+          <label for="reg-user">Имя пользователя</label>
           <input id="reg-user" v-model="registerUsername" />
         </div>
         <div class="field">
-          <label for="reg-pass">Password</label>
+          <label for="reg-pass">Пароль</label>
           <input id="reg-pass" v-model="registerPassword" type="password" />
         </div>
         <div class="field">
-          <label for="reg-role">Role</label>
+          <label for="reg-role">Роль</label>
           <select id="reg-role" v-model="registerRole">
-            <option value="Player">Player</option>
-            <option value="Spectator">Spectator</option>
+            <option value="Player">Игрок</option>
+            <option value="Spectator">Зритель</option>
           </select>
         </div>
-        <button type="button" class="primary" @click="handleRegister">Register Account</button>
+        <button type="button" class="primary" @click="handleRegister">Создать аккаунт</button>
       </section>
     </div>
 
     <div class="grid-2">
       <section class="panel stack">
-        <h2>Create / Promote Admin</h2>
+        <h2>Создать или повысить администратора</h2>
         <div class="field">
-          <label for="adm-user">Admin Username</label>
+          <label for="adm-user">Имя администратора</label>
           <input id="adm-user" v-model="newAdminUsername" />
         </div>
         <div class="field">
-          <label for="adm-pass">Admin Password</label>
+          <label for="adm-pass">Пароль</label>
           <input id="adm-pass" v-model="newAdminPassword" type="password" />
         </div>
         <button type="button" class="primary" :disabled="!session.isAdmin.value" @click="handleCreateAdmin">
-          Create Admin
+          Назначить администратором
         </button>
       </section>
 
       <section class="panel stack">
-        <div class="row" style="justify-content: space-between">
-          <h2 style="margin: 0">Plugin Hot-Reload</h2>
+        <div class="row-between">
+          <h2>Горячая перезагрузка плагинов</h2>
           <span v-if="scopeVersion !== null" class="badge ok mono">GameBaseScope_v{{ scopeVersion }}</span>
         </div>
         <div class="field">
-          <label for="plugins-dir">Plugins Directory (optional)</label>
+          <label for="plugins-dir">Каталог плагинов (необязательно)</label>
           <input id="plugins-dir" v-model="pluginsDir" placeholder="./plugins" />
         </div>
         <button type="button" class="primary" :disabled="!session.isAdmin.value" @click="handleHotReload">
-          Reload Plugins
+          Перезагрузить плагины
         </button>
       </section>
     </div>
 
-    <section class="panel">
-      <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
-        <h2 style="margin: 0">Users ({{ users.length }})</h2>
-        <button type="button" @click="refreshAdminData">Refresh</button>
+    <section class="panel stack">
+      <div class="row-between">
+        <h2>Пользователи ({{ users.length }})</h2>
+        <button type="button" class="sm" @click="refreshAdminData">Обновить</button>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>User ID</th>
-              <th>Username</th>
-              <th>Role</th>
-              <th>Created (UTC)</th>
+              <th>ID</th>
+              <th>Имя</th>
+              <th>Роль</th>
+              <th>Создан (UTC)</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="users.length === 0">
-              <td colspan="4" class="muted">Sign in as Admin to inspect users.</td>
+              <td colspan="4" class="muted">Войдите как администратор, чтобы просмотреть список.</td>
             </tr>
             <tr v-for="user in users" :key="user.user_id">
               <td class="mono">{{ user.user_id }}</td>
               <td>{{ user.username }}</td>
-              <td><span class="badge">{{ user.role }}</span></td>
+              <td><span class="badge">{{ roleLabel(user.role) }}</span></td>
               <td class="mono">{{ user.created_at_utc }}</td>
             </tr>
           </tbody>

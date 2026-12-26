@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { listGames, parsePrometheusMetrics } from '../api/client'
+import {
+  branchReplay,
+  buildReplayViewerUrl,
+  createDemoReplay,
+  getReplay,
+  getReplayFrames,
+  listGames,
+  parsePrometheusMetrics,
+  seekReplay
+} from '../api/client'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -62,6 +71,65 @@ describe('REST client auth and errors', () => {
     await expect(listGames('http://127.0.0.1:5001', 'bad')).rejects.toMatchObject({
       status: 403,
       message: 'Forbidden role'
+    })
+  })
+})
+
+describe('Replay API client', () => {
+  it('fetches replay by gameId and builds viewer URL', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ schema_version: 1, initial_snapshot: {}, commands: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await getReplay('http://127.0.0.1:5001/', 'demo match')
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:5001/replay/demo%20match',
+      expect.any(Object)
+    )
+    expect(buildReplayViewerUrl('http://127.0.0.1:5001/')).toBe(
+      'http://127.0.0.1:5001/replay/viewer'
+    )
+  })
+
+  it('calls demo, frames, seek, and branch endpoints with expected payloads', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ status: 'branched', frames: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      )
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await createDemoReplay('http://127.0.0.1:5001')
+    await getReplayFrames('http://127.0.0.1:5001', '{}', 5, '{"a":1}')
+    await seekReplay('http://127.0.0.1:5001', '{}', 3)
+    await branchReplay('http://127.0.0.1:5001', '{}', 'branch-1', 4, '{"b":2}')
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:5001/replay/demo')
+    expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:5001/replay/frames')
+    expect(JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string)).toEqual({
+      replay_json: '{}',
+      to_step: 5,
+      rules_config_override: '{"a":1}'
+    })
+    expect(fetchMock.mock.calls[2][0]).toBe('http://127.0.0.1:5001/replay/seek')
+    expect(JSON.parse((fetchMock.mock.calls[2][1] as RequestInit).body as string)).toEqual({
+      replay_json: '{}',
+      to_step: 3
+    })
+    expect(fetchMock.mock.calls[3][0]).toBe('http://127.0.0.1:5001/replay/branch')
+    expect(JSON.parse((fetchMock.mock.calls[3][1] as RequestInit).body as string)).toEqual({
+      replay_json: '{}',
+      new_game_id: 'branch-1',
+      to_step: 4,
+      rules_config_override: '{"b":2}'
     })
   })
 })

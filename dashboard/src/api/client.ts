@@ -2,9 +2,15 @@ import type {
   AuthResponse,
   ClusterStateDto,
   CreateGameRequest,
+  GameSnapshotDto,
   GameSummaryDto,
   HealthResponse,
+  MatchReplay,
   PrometheusMetrics,
+  ReplayBranchRequest,
+  ReplayBranchResponse,
+  ReplayFramesResponse,
+  ReplaySeekRequest,
   StatusResponse,
   UserRole,
   UserSummaryDto
@@ -288,4 +294,106 @@ export async function hotReloadPlugins(
     { method: 'POST' },
     token
   )
+}
+
+export async function getReplay(
+  baseUrl: string,
+  gameId: string,
+  token?: string | null
+): Promise<MatchReplay> {
+  return requestJson<MatchReplay>(baseUrl, `/replay/${encodeURIComponent(gameId)}`, {}, token)
+}
+
+export async function createDemoReplay(
+  baseUrl: string,
+  token?: string | null
+): Promise<MatchReplay> {
+  return requestJson<MatchReplay>(baseUrl, '/replay/demo', { method: 'POST' }, token)
+}
+
+export async function getReplayFrames(
+  baseUrl: string,
+  replayJson: string,
+  toStep?: number | null,
+  rulesConfigOverride?: string | null,
+  token?: string | null
+): Promise<ReplayFramesResponse> {
+  const body: ReplaySeekRequest = {
+    replay_json: replayJson
+  }
+  if (toStep !== undefined && toStep !== null) {
+    body.to_step = toStep
+  }
+  if (rulesConfigOverride && rulesConfigOverride.trim().length > 0) {
+    body.rules_config_override = rulesConfigOverride.trim()
+  }
+  return requestJson<ReplayFramesResponse>(
+    baseUrl,
+    '/replay/frames',
+    {
+      method: 'POST',
+      body: JSON.stringify(body)
+    },
+    token
+  )
+}
+
+export async function seekReplay(
+  baseUrl: string,
+  replayJson: string,
+  toStep?: number | null,
+  rulesConfigOverride?: string | null,
+  token?: string | null
+): Promise<GameSnapshotDto> {
+  const body: ReplaySeekRequest = {
+    replay_json: replayJson
+  }
+  if (toStep !== undefined && toStep !== null) {
+    body.to_step = toStep
+  }
+  if (rulesConfigOverride && rulesConfigOverride.trim().length > 0) {
+    body.rules_config_override = rulesConfigOverride.trim()
+  }
+  return requestJson<GameSnapshotDto>(
+    baseUrl,
+    '/replay/seek',
+    {
+      method: 'POST',
+      body: JSON.stringify(body)
+    },
+    token
+  )
+}
+
+export async function branchReplay(
+  baseUrl: string,
+  replayJson: string,
+  newGameId: string,
+  toStep?: number | null,
+  rulesConfigOverride?: string | null,
+  token?: string | null
+): Promise<ReplayBranchResponse> {
+  const body: ReplayBranchRequest = {
+    replay_json: replayJson,
+    new_game_id: newGameId.trim()
+  }
+  if (toStep !== undefined && toStep !== null) {
+    body.to_step = toStep
+  }
+  if (rulesConfigOverride && rulesConfigOverride.trim().length > 0) {
+    body.rules_config_override = rulesConfigOverride.trim()
+  }
+  return requestJson<ReplayBranchResponse>(
+    baseUrl,
+    '/replay/branch',
+    {
+      method: 'POST',
+      body: JSON.stringify(body)
+    },
+    token
+  )
+}
+
+export function buildReplayViewerUrl(baseUrl: string): string {
+  return `${normalizeBaseUrl(baseUrl)}/replay/viewer`
 }

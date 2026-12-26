@@ -1,5 +1,6 @@
 import type {
   DecodedEntity,
+  GameSnapshotDto,
   OutgoingPlayerCommand,
   RawEntityProperties,
   ServerFrame
@@ -61,7 +62,7 @@ export function parseServerFrame(rawData: string): ServerFrame | null {
       kind: 'error',
       code: typeof record.code === 'string' ? record.code : 'ERROR',
       game_id: typeof record.game_id === 'string' ? record.game_id : '',
-      message: typeof record.message === 'string' ? record.message : 'Unknown error'
+      message: typeof record.message === 'string' ? record.message : 'Неизвестная ошибка'
     }
   }
 
@@ -74,7 +75,7 @@ export function decodeEntities(objects: Record<string, RawEntityProperties>): De
     const angle = props.Angle?.value
     return {
       id,
-      objectType: typeof props.ObjectType?.value === 'string' ? props.ObjectType.value : 'Unknown',
+      objectType: typeof props.ObjectType?.value === 'string' ? props.ObjectType.value : 'Неизвестно',
       ownerId: typeof props.OwnerId?.value === 'string' ? props.OwnerId.value : '',
       x: Array.isArray(pos) && typeof pos[0] === 'number' ? pos[0] : 0,
       y: Array.isArray(pos) && typeof pos[1] === 'number' ? pos[1] : 0,
@@ -86,6 +87,13 @@ export function decodeEntities(objects: Record<string, RawEntityProperties>): De
       isAlive: typeof props.IsAlive?.value === 'boolean' ? props.IsAlive.value : true
     }
   })
+}
+
+export function decodeSnapshotEntities(snapshot: Pick<GameSnapshotDto, 'items'>): DecodedEntity[] {
+  if (!snapshot || !snapshot.items || typeof snapshot.items !== 'object') {
+    return []
+  }
+  return decodeEntities(snapshot.items)
 }
 
 export function buildWebSocketUrl(
@@ -154,7 +162,7 @@ export class GameSocketClient {
       }
       const frame = parseServerFrame(event.data)
       if (!frame) {
-        this.callbacks.onError(`Unrecognized WebSocket frame: ${event.data}`)
+        this.callbacks.onError(`Нераспознанный кадр WebSocket: ${event.data}`)
         return
       }
       this.callbacks.onFrame(frame)
@@ -177,7 +185,7 @@ export class GameSocketClient {
         return
       }
       this.callbacks.onStateChange('error', url)
-      this.callbacks.onError('WebSocket connection error')
+      this.callbacks.onError('Ошибка соединения WebSocket')
     }
 
     ws.onclose = () => {

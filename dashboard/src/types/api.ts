@@ -150,3 +150,71 @@ export interface StatusResponse {
   status: string
   [key: string]: unknown
 }
+
+export interface CommandDescriptionDto {
+  id?: string
+  type?: string
+  game_item_id?: number
+  game_id?: string
+  player_id?: string
+  step?: number
+  args?: Record<string, unknown>
+  [key: string]: unknown
+}
+
+export interface ActiveActionDescriptorDto {
+  [key: string]: unknown
+}
+
+export type GameSnapshotItemDto = RawEntityProperties
+
+export interface GameSnapshotDto {
+  schema_version: number
+  game_id: string
+  rules_version: string
+  rules: string
+  rules_config: string
+  current_step: number
+  next_entity_id: number
+  command_limit: number
+  players: string[]
+  is_game_over: boolean
+  winner_player_id: string | null
+  items: Record<string, GameSnapshotItemDto>
+  active_actions: ActiveActionDescriptorDto[]
+  commands: CommandDescriptionDto[]
+}
+
+export interface MatchReplay {
+  schema_version: number
+  initial_snapshot: GameSnapshotDto
+  commands: CommandDescriptionDto[]
+}
+
+export interface ReplayFrame {
+  step: number
+  command: CommandDescriptionDto | null
+  snapshot: GameSnapshotDto
+}
+
+export interface ReplayFramesResponse {
+  frames: ReplayFrame[]
+}
+
+export interface ReplaySeekRequest {
+  replay_json: string
+  to_step?: number | null
+  rules_config_override?: string | null
+}
+
+export interface ReplayBranchRequest {
+  replay_json: string
+  to_step?: number | null
+  new_game_id: string
+  rules_config_override?: string | null
+}
+
+export interface ReplayBranchResponse {
+  status: string
+  [key: string]: unknown
+}

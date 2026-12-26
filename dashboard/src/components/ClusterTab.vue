@@ -23,7 +23,7 @@ async function poll(): Promise<void> {
     node1Error.value = null
   } catch (err) {
     node1State.value = null
-    node1Error.value = err instanceof Error ? err.message : 'Unreachable'
+    node1Error.value = err instanceof Error ? err.message : 'Узел недоступен'
   }
 
   try {
@@ -31,53 +31,53 @@ async function poll(): Promise<void> {
     node2Error.value = null
   } catch (err) {
     node2State.value = null
-    node2Error.value = err instanceof Error ? err.message : 'Unreachable'
+    node2Error.value = err instanceof Error ? err.message : 'Узел недоступен'
   }
 }
 
 async function handleMigrateThread(nodeUrl: string, gameId: string): Promise<void> {
   if (!session.state.token) {
-    notice.value = { kind: 'error', text: 'Admin login required.' }
+    notice.value = { kind: 'error', text: 'Требуется вход администратора.' }
     return
   }
   notice.value = null
   try {
     await migrateThread(nodeUrl, gameId, Number(targetThread.value), session.state.token)
-    notice.value = { kind: 'success', text: `Migrated ${gameId} to thread ${targetThread.value}.` }
+    notice.value = { kind: 'success', text: `Матч ${gameId} перенесён в поток ${targetThread.value}.` }
     await poll()
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Thread migration failed' }
+    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Ошибка миграции потока' }
   }
 }
 
 async function handleMigrateNode(sourceUrl: string, targetUrl: string, gameId: string): Promise<void> {
   if (!session.state.token) {
-    notice.value = { kind: 'error', text: 'Admin login required.' }
+    notice.value = { kind: 'error', text: 'Требуется вход администратора.' }
     return
   }
   notice.value = null
   try {
     await migrateNode(sourceUrl, gameId, targetUrl, session.state.token)
-    notice.value = { kind: 'success', text: `Migrated ${gameId} from ${sourceUrl} to ${targetUrl}.` }
+    notice.value = { kind: 'success', text: `Матч ${gameId} перенесён на ${targetUrl}.` }
     await poll()
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Node migration failed' }
+    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Ошибка миграции узла' }
   }
 }
 
 async function handleShutdown(nodeUrl: string): Promise<void> {
   if (!session.state.token) {
-    notice.value = { kind: 'error', text: 'Admin login required.' }
+    notice.value = { kind: 'error', text: 'Требуется вход администратора.' }
     return
   }
   notice.value = null
   try {
     await shutdownNode(nodeUrl, snapshotPath.value || undefined, session.state.token)
-    notice.value = { kind: 'success', text: `Shutdown requested for ${nodeUrl}.` }
+    notice.value = { kind: 'success', text: `Запрошена остановка узла ${nodeUrl}.` }
     confirmShutdownUrl.value = null
     await poll()
   } catch (err) {
-    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Shutdown failed' }
+    notice.value = { kind: 'error', text: err instanceof Error ? err.message : 'Ошибка остановки узла' }
   }
 }
 
@@ -97,32 +97,32 @@ onBeforeUnmount(() => {
   <div class="stack">
     <div v-if="notice" class="notice" :class="notice.kind">{{ notice.text }}</div>
 
-    <section class="panel row" style="justify-content: space-between">
+    <section class="panel row-between">
       <div class="row">
         <div class="field">
-          <label for="target-thread">Target Thread Index</label>
+          <label for="target-thread">Целевой поток</label>
           <input id="target-thread" v-model.number="targetThread" type="number" min="0" style="width: 110px" />
         </div>
         <div class="field">
-          <label for="snapshot-path">Snapshot Path (optional)</label>
+          <label for="snapshot-path">Путь снимка (необязательно)</label>
           <input id="snapshot-path" v-model="snapshotPath" placeholder="./snapshot.json" />
         </div>
       </div>
-      <button type="button" @click="poll">Refresh Now</button>
+      <button type="button" @click="poll">Обновить</button>
     </section>
 
     <div class="grid-2">
       <section
         v-for="entry in [
           {
-            label: 'Primary Node',
+            label: 'Основной узел',
             url: session.state.activeNodeUrl,
             otherUrl: session.state.secondaryNodeUrl,
             state: node1State,
             error: node1Error
           },
           {
-            label: 'Secondary Node',
+            label: 'Резервный узел',
             url: session.state.secondaryNodeUrl,
             otherUrl: session.state.activeNodeUrl,
             state: node2State,
@@ -132,32 +132,32 @@ onBeforeUnmount(() => {
         :key="entry.label"
         class="panel stack"
       >
-        <div class="row" style="justify-content: space-between">
+        <div class="row-between">
           <div>
-            <h2 style="margin: 0">{{ entry.label }}</h2>
-            <div class="muted mono" style="font-size: 0.78rem">{{ entry.url }}</div>
+            <h2>{{ entry.label }}</h2>
+            <div class="muted mono" style="font-size: 12px">{{ entry.url }}</div>
           </div>
           <div class="row">
             <span v-if="entry.state" class="badge ok">
-              {{ entry.state.node_name }} · v{{ entry.state.scope_version }}
+              Онлайн · {{ entry.state.node_name }} · v{{ entry.state.scope_version }}
             </span>
-            <span v-else class="badge err">offline</span>
+            <span v-else class="badge err">Офлайн</span>
             <button
               v-if="confirmShutdownUrl !== entry.url"
               type="button"
-              class="danger"
+              class="danger sm"
               @click="confirmShutdownUrl = entry.url"
             >
-              Snapshot & Shutdown
+              Снимок и стоп
             </button>
           </div>
         </div>
 
-        <div v-if="confirmShutdownUrl === entry.url" class="notice error row" style="justify-content: space-between">
-          <span>Confirm shutdown for {{ entry.url }}?</span>
+        <div v-if="confirmShutdownUrl === entry.url" class="notice error row-between">
+          <span>Подтвердить остановку {{ entry.url }}?</span>
           <div class="row">
-            <button type="button" class="danger" @click="handleShutdown(entry.url)">Confirm</button>
-            <button type="button" @click="confirmShutdownUrl = null">Cancel</button>
+            <button type="button" class="danger sm" @click="handleShutdown(entry.url)">Подтвердить</button>
+            <button type="button" class="sm" @click="confirmShutdownUrl = null">Отмена</button>
           </div>
         </div>
 
@@ -166,30 +166,32 @@ onBeforeUnmount(() => {
         <template v-if="entry.state">
           <div class="row">
             <span class="badge" :class="entry.state.ingress_paused ? 'warn' : 'ok'">
-              Ingress: {{ entry.state.ingress_paused ? 'paused' : 'active' }}
+              Приём запросов: {{ entry.state.ingress_paused ? 'пауза' : 'активен' }}
             </span>
-            <span class="badge">Threads: {{ entry.state.threads.length }}</span>
-            <span class="badge">Exceptions: {{ entry.state.recent_exceptions.length }}</span>
+            <span class="badge">Потоки: {{ entry.state.threads.length }}</span>
+            <span class="badge">Исключения: {{ entry.state.recent_exceptions.length }}</span>
           </div>
 
           <div v-for="thread in entry.state.threads" :key="thread.index" class="thread-lane stack">
-            <div class="row" style="justify-content: space-between">
-              <strong>Thread {{ thread.index }}</strong>
+            <div class="row-between">
+              <strong style="font-size: 13px">Поток {{ thread.index }}</strong>
               <div class="row">
-                <span class="badge mono">queue: {{ thread.queue_depth }}</span>
-                <span class="badge mono">proxies: {{ thread.active_proxies }}</span>
+                <span class="badge mono">очередь: {{ thread.queue_depth }}</span>
+                <span class="badge mono">прокси: {{ thread.active_proxies }}</span>
               </div>
             </div>
 
-            <div v-if="thread.games.length === 0" class="muted">No games on this thread.</div>
+            <div v-if="thread.games.length === 0" class="muted" style="font-size: 12px">
+              На этом потоке нет матчей.
+            </div>
             <div v-else class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Game ID</th>
-                    <th>Step</th>
-                    <th>Conns</th>
-                    <th>Actions</th>
+                    <th>ID матча</th>
+                    <th>Шаг</th>
+                    <th>Подкл.</th>
+                    <th>Действия</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -199,15 +201,15 @@ onBeforeUnmount(() => {
                     <td class="mono">{{ game.connections_count }}</td>
                     <td>
                       <div class="row">
-                        <button type="button" @click="handleMigrateThread(entry.url, game.game_id)">
-                          Move Thread
+                        <button type="button" class="sm" @click="handleMigrateThread(entry.url, game.game_id)">
+                          В поток
                         </button>
                         <button
                           type="button"
-                          class="primary"
+                          class="primary sm"
                           @click="handleMigrateNode(entry.url, entry.otherUrl, game.game_id)"
                         >
-                          Migrate Node
+                          На узел
                         </button>
                       </div>
                     </td>

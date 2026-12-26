@@ -4,10 +4,21 @@ import { createGame, createGameFromText, listGames } from '../api/client'
 import { decodeEntities, GameSocketClient, type ConnectionState } from '../api/gameSocket'
 import { RUSSIAN_DSL_PRESET, STANDARD_MATCH_RULES_JSON } from '../data/presets'
 import { useSession } from '../composables/useSession'
+import { useTheme } from '../composables/useTheme'
 import type { DecodedEntity, GameSummaryDto, PlayerCommandType, ServerFrame } from '../types/api'
 import SpaceCanvas from './SpaceCanvas.vue'
 
+const props = defineProps<{
+  focusGameId?: string | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'open-replay', gameId: string): void
+  (e: 'open-guide'): void
+}>()
+
 const session = useSession()
+const { theme } = useTheme()
 
 const games = ref<GameSummaryDto[]>([])
 const selectedGameId = ref('')
@@ -30,13 +41,37 @@ const entities = ref<DecodedEntity[]>([])
 const eventLog = ref<string[]>([])
 const notice = ref<{ kind: 'error' | 'success'; text: string } | null>(null)
 const loadingGames = ref(false)
+const showInlineGuide = ref(true)
 
 const playerShips = computed(() =>
   entities.value.filter((entity) => entity.objectType.toLowerCase().includes('ship'))
 )
 
+const connectionLabel = computed(() => {
+  switch (connectionState.value) {
+    case 'connected':
+      return 'Подключено'
+    case 'connecting':
+      return 'Подключение...'
+    case 'migrating':
+      return 'Миграция...'
+    case 'error':
+      return 'Ошибка'
+    default:
+      return 'Отключено'
+  }
+})
+
+function formatGameStatus(status: string): string {
+  const s = status.toLowerCase()
+  if (s === 'running') return 'Идёт'
+  if (s === 'finished') return 'Завершён'
+  if (s === 'idle') return 'Ожидание'
+  return status
+}
+
 function pushLog(message: string): void {
-  const stamp = new Date().toLocaleTimeString()
+  const stamp = new Date().toLocaleTimeString('ru-RU')
   eventLog.value = [`[${stamp}] ${message}`, ...eventLog.value].slice(0, 60)
 }
 
@@ -47,7 +82,7 @@ const socketClient = new GameSocketClient({
   },
   onFrame(frame: ServerFrame) {
     if ('type' in frame) {
-      pushLog(`Migrated ${frame.game_id} -> ${frame.target_url}`)
+      pushLog(`Миграция ${frame.game_id} → ${frame.target_url}`)
       return
     }
     if (frame.kind === 'state') {
@@ -56,7 +91,7 @@ const socketClient = new GameSocketClient({
       winner.value = frame.winner
       gameOver.value = frame.status === 'finished'
       entities.value = decodeEntities(frame.objects)
-      pushLog(`state step=${frame.step} objects=${entities.value.length}`)
+      pushLog(`состояние шаг=${frame.step} объектов=${entities.value.length}`)
       return
     }
     if (frame.kind === 'game_over') {
@@ -64,17 +99,20 @@ const socketClient = new GameSocketClient({
       gameStatus.value = frame.status
       winner.value = frame.winner
       gameOver.value = true
-      pushLog(`game_over winner=${frame.winner ?? 'none'}`)
+      pushLog(`матч завершён победитель=${frame.winner ?? 'ничья'}`)
       return
     }
     if (frame.kind === 'error') {
       notice.value = { kind: 'error', text: `${frame.code}: ${frame.message}` }
-      pushLog(`error ${frame.code}: ${frame.message}`)
+      pushLog(`ошибка ${frame.code}: ${frame.message}`)
     }
   },
   onMigrated(targetUrl, gameId) {
     session.setActiveNodeUrl(targetUrl)
-    notice.value = { kind: 'success', text: `Game ${gameId} migrated to ${targetUrl}; reconnected.` }
+    notice.value = {
+      kind: 'success',
+      text: `Матч ${gameId} перенесён на ${targetUrl}, переподключение выполнено.`
+    }
   },
   onError(message) {
     pushLog(message)
@@ -91,7 +129,7 @@ async function refreshGames(): Promise<void> {
   } catch (err) {
     notice.value = {
       kind: 'error',
-      text: err instanceof Error ? err.message : 'Failed to load games'
+      text: err instanceof Error ? err.message : 'Не удалось загрузить список матчей'
     }
   } finally {
     loadingGames.value = false
@@ -130,10 +168,10 @@ function sendPlayerCommand(commandType: PlayerCommandType): void {
     step: step.value
   })
   if (!sent) {
-    notice.value = { kind: 'error', text: 'WebSocket is not connected.' }
+    notice.value = { kind: 'error', text: 'WebSocket не подключён.' }
     return
   }
-  pushLog(`sent ${commandType} for ship #${selectedShipId.value}`)
+  pushLog(`отправлено ${commandType} для корабля #${selectedShipId.value}`)
 }
 
 async function handleCreateGame(): Promise<void> {
@@ -159,14 +197,14 @@ async function handleCreateGame(): Promise<void> {
         session.state.token
       )
     }
-    notice.value = { kind: 'success', text: `Created game ${created.game_id}` }
+    notice.value = { kind: 'success', text: `Создан матч ${created.game_id}` }
     await refreshGames()
     selectedGameId.value = created.game_id
     connectToSelectedGame()
   } catch (err) {
     notice.value = {
       kind: 'error',
-      text: err instanceof Error ? err.message : 'Failed to create game'
+      text: err instanceof Error ? err.message : 'Не удалось создать матч'
     }
   }
 }
@@ -175,6 +213,17 @@ watch(
   () => session.state.activeNodeUrl,
   () => {
     refreshGames()
+  }
+)
+
+watch(
+  () => props.focusGameId,
+  async (nextId) => {
+    if (nextId && nextId.trim()) {
+      await refreshGames()
+      selectedGameId.value = nextId.trim()
+      connectToSelectedGame()
+    }
   }
 )
 
@@ -191,127 +240,180 @@ onBeforeUnmount(() => {
   <div class="stack">
     <div v-if="notice" class="notice" :class="notice.kind">{{ notice.text }}</div>
 
+    <div v-if="games.length === 0 && showInlineGuide" class="quick-start-inline row-between">
+      <div class="stack-sm">
+        <strong style="font-size: 13px">Активных матчей пока нет</strong>
+        <span class="subtle" style="font-size: 12px">
+          Создайте матч справа из JSON-сценария или русского DSL, либо откройте демо-матч во вкладке «Реплеи».
+        </span>
+      </div>
+      <div class="row">
+        <button type="button" class="sm" @click="emit('open-guide')">Как начать играть</button>
+        <button type="button" class="sm ghost" @click="showInlineGuide = false">Скрыть</button>
+      </div>
+    </div>
+
     <div class="grid-arena">
       <div class="stack">
         <section class="panel stack">
-          <div class="row" style="justify-content: space-between">
-            <h2 style="margin: 0">Games</h2>
-            <button type="button" :disabled="loadingGames" @click="refreshGames">Refresh</button>
-          </div>
+          <div class="section-block stack">
+            <div class="row-between">
+              <h2>Матчи</h2>
+              <button type="button" class="sm" :disabled="loadingGames" @click="refreshGames">
+                Обновить
+              </button>
+            </div>
 
-          <div v-if="games.length === 0" class="muted">No active games found.</div>
-          <div v-else class="stack">
-            <button
-              v-for="game in games"
-              :key="game.game_id"
-              type="button"
-              class="list-item"
-              :class="{ active: selectedGameId === game.game_id }"
-              @click="selectedGameId = game.game_id"
-            >
-              <span class="mono">{{ game.game_id }}</span>
-              <span class="badge">{{ game.status }} · T{{ game.thread_index }}</span>
-            </button>
-          </div>
+            <div v-if="games.length === 0" class="muted" style="font-size: 13px">
+              Активные матчи не найдены.
+            </div>
+            <div v-else class="stack-sm">
+              <div v-for="game in games" :key="game.game_id" class="list-row">
+                <button
+                  type="button"
+                  class="list-item"
+                  :class="{ active: selectedGameId === game.game_id }"
+                  @click="selectedGameId = game.game_id"
+                >
+                  <span class="mono list-item-id">{{ game.game_id }}</span>
+                  <span class="badge">{{ formatGameStatus(game.status) }} · T{{ game.thread_index }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="sm"
+                  title="Открыть реплей матча"
+                  @click="emit('open-replay', game.game_id)"
+                >
+                  Реплей
+                </button>
+              </div>
+            </div>
 
-          <div class="field">
-            <label for="arena-mode">Connection Mode</label>
-            <select id="arena-mode" v-model="mode">
-              <option value="spectator">Spectator</option>
-              <option value="player">Player</option>
-            </select>
-          </div>
+            <div class="field">
+              <label for="arena-mode">Режим подключения</label>
+              <select id="arena-mode" v-model="mode">
+                <option value="spectator">Зритель</option>
+                <option value="player">Игрок</option>
+              </select>
+            </div>
 
-          <div class="row">
-            <button type="button" class="primary" :disabled="!selectedGameId" @click="connectToSelectedGame">
-              Connect WS
-            </button>
-            <button type="button" @click="disconnectSocket">Disconnect</button>
-            <span
-              class="badge"
-              :class="
-                connectionState === 'connected'
-                  ? 'ok'
-                  : connectionState === 'error'
-                    ? 'err'
-                    : connectionState === 'migrating'
-                      ? 'warn'
-                      : ''
-              "
-            >
-              {{ connectionState }}
-            </span>
-          </div>
-          <div v-if="activeSocketUrl" class="muted mono" style="font-size: 0.72rem; word-break: break-all">
-            {{ activeSocketUrl }}
-          </div>
-        </section>
-
-        <section v-if="mode === 'player'" class="panel stack">
-          <h2>Player Commands</h2>
-          <div class="field">
-            <label for="ship-id">Ship ID</label>
-            <select v-if="playerShips.length > 0" id="ship-id" v-model.number="selectedShipId">
-              <option v-for="ship in playerShips" :key="ship.id" :value="Number(ship.id)">
-                #{{ ship.id }} ({{ ship.ownerId || 'unowned' }})
-              </option>
-            </select>
-            <input v-else id="ship-id" v-model.number="selectedShipId" type="number" min="1" />
-          </div>
-          <div class="row">
-            <button type="button" class="primary" @click="sendPlayerCommand('Macro.Move')">
-              Macro.Move
-            </button>
-            <button type="button" @click="sendPlayerCommand('Macro.Rotate')">
-              Macro.Rotate
-            </button>
-            <button type="button" class="danger" @click="sendPlayerCommand('Macro.Shoot')">
-              Macro.Shoot
-            </button>
-          </div>
-        </section>
-
-        <section class="panel stack">
-          <h2>Create Game</h2>
-          <div class="row">
-            <button type="button" :class="{ primary: createMode === 'json' }" @click="createMode = 'json'">
-              Rules JSON
-            </button>
-            <button type="button" :class="{ primary: createMode === 'dsl' }" @click="createMode = 'dsl'">
-              Russian DSL
-            </button>
-          </div>
-
-          <div class="field">
-            <label for="new-game-id">Game ID (optional)</label>
-            <input id="new-game-id" v-model="newGameId" placeholder="auto-generated" />
-          </div>
-
-          <template v-if="createMode === 'json'">
             <div class="row">
-              <div class="field" style="flex: 1">
-                <label for="thread-index">Thread Index</label>
-                <input id="thread-index" v-model.number="threadIndex" type="number" min="0" />
-              </div>
-              <div class="field" style="flex: 1">
-                <label for="command-limit">Command Limit</label>
-                <input id="command-limit" v-model.number="commandLimit" type="number" min="1" />
-              </div>
+              <button
+                type="button"
+                class="primary"
+                :disabled="!selectedGameId"
+                @click="connectToSelectedGame"
+              >
+                Подключиться
+              </button>
+              <button type="button" @click="disconnectSocket">Отключиться</button>
+              <button
+                v-if="selectedGameId"
+                type="button"
+                @click="emit('open-replay', selectedGameId)"
+              >
+                Реплей
+              </button>
+              <span
+                class="badge"
+                :class="
+                  connectionState === 'connected'
+                    ? 'ok'
+                    : connectionState === 'error'
+                      ? 'err'
+                      : connectionState === 'migrating'
+                        ? 'warn'
+                        : ''
+                "
+              >
+                {{ connectionLabel }}
+              </span>
             </div>
-            <div class="field">
-              <label for="rules-json">Rules JSON</label>
-              <textarea id="rules-json" v-model="rulesJson" rows="8" />
+            <div
+              v-if="activeSocketUrl"
+              class="muted mono"
+              style="font-size: 11px; word-break: break-all"
+            >
+              {{ activeSocketUrl }}
             </div>
-          </template>
+          </div>
 
-          <template v-else>
+          <div v-if="mode === 'player'" class="section-block stack">
+            <h2>Команды игрока</h2>
             <div class="field">
-              <label for="dsl-text">Rules DSL (text/plain)</label>
-              <textarea id="dsl-text" v-model="dslText" rows="6" />
+              <label for="ship-id">Корабль</label>
+              <select v-if="playerShips.length > 0" id="ship-id" v-model.number="selectedShipId">
+                <option v-for="ship in playerShips" :key="ship.id" :value="Number(ship.id)">
+                  #{{ ship.id }} ({{ ship.ownerId || 'без владельца' }})
+                </option>
+              </select>
+              <input v-else id="ship-id" v-model.number="selectedShipId" type="number" min="1" />
             </div>
-          </template>
+            <div class="row">
+              <button type="button" class="primary" @click="sendPlayerCommand('Macro.Move')">
+                Движение
+              </button>
+              <button type="button" @click="sendPlayerCommand('Macro.Rotate')">
+                Поворот
+              </button>
+              <button type="button" class="danger" @click="sendPlayerCommand('Macro.Shoot')">
+                Выстрел
+              </button>
+            </div>
+          </div>
 
-          <button type="button" class="primary" @click="handleCreateGame">Create & Connect</button>
+          <div class="section-block stack">
+            <h2>Создать матч</h2>
+            <div class="segmented" role="group" aria-label="Формат правил">
+              <button
+                type="button"
+                :class="{ active: createMode === 'json' }"
+                @click="createMode = 'json'"
+              >
+                JSON-правила
+              </button>
+              <button
+                type="button"
+                :class="{ active: createMode === 'dsl' }"
+                @click="createMode = 'dsl'"
+              >
+                Русский DSL
+              </button>
+            </div>
+
+            <div class="field">
+              <label for="new-game-id">ID матча (необязательно)</label>
+              <input id="new-game-id" v-model="newGameId" placeholder="автогенерация" />
+            </div>
+
+            <template v-if="createMode === 'json'">
+              <div class="row">
+                <div class="field" style="flex: 1">
+                  <label for="thread-index">Поток</label>
+                  <input id="thread-index" v-model.number="threadIndex" type="number" min="0" />
+                </div>
+                <div class="field" style="flex: 1">
+                  <label for="command-limit">Лимит команд</label>
+                  <input id="command-limit" v-model.number="commandLimit" type="number" min="1" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="rules-json">Правила (JSON)</label>
+                <textarea id="rules-json" v-model="rulesJson" rows="7" />
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="field">
+                <label for="dsl-text">Описание сценария (text/plain)</label>
+                <textarea id="dsl-text" v-model="dslText" rows="6" />
+              </div>
+            </template>
+
+            <button type="button" class="primary" @click="handleCreateGame">
+              Создать и подключиться
+            </button>
+          </div>
         </section>
       </div>
 
@@ -323,40 +425,43 @@ onBeforeUnmount(() => {
             :status="gameStatus"
             :winner="winner"
             :game-over="gameOver"
+            :theme="theme"
           />
         </section>
 
-        <section class="panel">
-          <h2>Entities ({{ entities.length }})</h2>
+        <section class="panel stack">
+          <div class="row-between">
+            <h2>Объекты ({{ entities.length }})</h2>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>ID</th>
-                  <th>Type</th>
-                  <th>Owner</th>
-                  <th>Position</th>
-                  <th>Angle</th>
-                  <th>Fuel</th>
-                  <th>Ammo</th>
-                  <th>Alive</th>
+                  <th>Тип</th>
+                  <th>Владелец</th>
+                  <th>Позиция</th>
+                  <th>Угол</th>
+                  <th>Топливо</th>
+                  <th>Боезапас</th>
+                  <th>Жив</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-if="entities.length === 0">
-                  <td colspan="8" class="muted">No entity state received yet.</td>
+                  <td colspan="8" class="muted">Состояние объектов ещё не получено.</td>
                 </tr>
                 <tr v-for="entity in entities" :key="entity.id">
                   <td class="mono">{{ entity.id }}</td>
                   <td>{{ entity.objectType }}</td>
-                  <td>{{ entity.ownerId || '-' }}</td>
+                  <td>{{ entity.ownerId || '—' }}</td>
                   <td class="mono">[{{ entity.x }}, {{ entity.y }}]</td>
                   <td class="mono">{{ entity.angleNumerator }}/{{ entity.angleDenominator }}</td>
-                  <td class="mono">{{ entity.fuel ?? '-' }}</td>
-                  <td class="mono">{{ entity.ammo ?? '-' }}</td>
+                  <td class="mono">{{ entity.fuel ?? '—' }}</td>
+                  <td class="mono">{{ entity.ammo ?? '—' }}</td>
                   <td>
                     <span class="badge" :class="entity.isAlive ? 'ok' : 'err'">
-                      {{ entity.isAlive ? 'yes' : 'no' }}
+                      {{ entity.isAlive ? 'Да' : 'Нет' }}
                     </span>
                   </td>
                 </tr>
@@ -365,10 +470,10 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section class="panel">
-          <h2>WebSocket Event Log</h2>
+        <section class="panel stack">
+          <h2>Журнал WebSocket</h2>
           <div class="event-log">
-            <div v-if="eventLog.length === 0" class="muted">Waiting for frames...</div>
+            <div v-if="eventLog.length === 0" class="muted">Ожидание кадров...</div>
             <div v-for="(entry, index) in eventLog" :key="index">{{ entry }}</div>
           </div>
         </section>

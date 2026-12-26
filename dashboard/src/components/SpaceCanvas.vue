@@ -1,14 +1,21 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { DecodedEntity } from '../types/api'
+import type { ThemeMode } from '../composables/useTheme'
 
-const props = defineProps<{
-  entities: DecodedEntity[]
-  step: number
-  status: string
-  winner: string | null
-  gameOver: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    entities: DecodedEntity[]
+    step: number
+    status: string
+    winner: string | null
+    gameOver: boolean
+    theme?: ThemeMode
+  }>(),
+  {
+    theme: 'light'
+  }
+)
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const zoom = ref(24)
@@ -16,6 +23,15 @@ const panX = ref(0)
 const panY = ref(0)
 const dragging = ref(false)
 const lastPointer = ref({ x: 0, y: 0 })
+
+const statusLabel = computed(() => {
+  const s = props.status.toLowerCase()
+  if (s === 'idle') return 'Ожидание'
+  if (s === 'running') return 'Идёт'
+  if (s === 'finished') return 'Завершён'
+  if (s === 'replay') return 'Реплей'
+  return props.status
+})
 
 function autoFit(): void {
   const canvas = canvasRef.value
@@ -52,17 +68,18 @@ function autoFit(): void {
   render()
 }
 
-function colorForOwner(ownerId: string, objectType: string): string {
-  if (objectType.toLowerCase().includes('torpedo') || objectType.toLowerCase().includes('rocket')) {
-    return '#f59e0b'
+function colorForOwner(ownerId: string, objectType: string, isDark: boolean): string {
+  const lower = objectType.toLowerCase()
+  if (lower.includes('torpedo') || lower.includes('rocket')) {
+    return isDark ? '#fbbf24' : '#b45309'
   }
   if (ownerId.includes('1')) {
-    return '#38bdf8'
+    return isDark ? '#58a6ff' : '#0b6ea8'
   }
   if (ownerId.includes('2')) {
-    return '#f43f5e'
+    return isDark ? '#f87171' : '#be123c'
   }
-  return '#a78bfa'
+  return isDark ? '#a3e635' : '#4d7c0f'
 }
 
 function render(): void {
@@ -83,12 +100,13 @@ function render(): void {
     return
   }
 
+  const isDark = props.theme === 'dark'
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.fillStyle = '#070b12'
+  ctx.fillStyle = isDark ? '#0e1116' : '#f8fafc'
   ctx.fillRect(0, 0, width, height)
 
   const scale = zoom.value
-  ctx.strokeStyle = '#142033'
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.07)'
   ctx.lineWidth = 1
   for (let i = 0; i <= 20; i++) {
     const gx = panX.value + i * scale
@@ -104,48 +122,51 @@ function render(): void {
     ctx.stroke()
   }
 
-  ctx.strokeStyle = '#2b3e5e'
-  ctx.lineWidth = 1.5
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.22)'
+  ctx.lineWidth = 1.25
   ctx.strokeRect(panX.value, panY.value, 20 * scale, 20 * scale)
 
   for (const entity of props.entities) {
     const sx = panX.value + entity.x * scale
     const sy = panY.value + entity.y * scale
     const angleRad = (entity.angleNumerator / entity.angleDenominator) * Math.PI * 2
-    const color = entity.isAlive ? colorForOwner(entity.ownerId, entity.objectType) : '#475569'
+    const color = entity.isAlive
+      ? colorForOwner(entity.ownerId, entity.objectType, isDark)
+      : isDark
+        ? '#52525b'
+        : '#94a3b8'
 
     ctx.save()
     ctx.translate(sx, sy)
     ctx.rotate(angleRad)
     ctx.fillStyle = color
-    ctx.strokeStyle = '#e2e8f0'
-    ctx.lineWidth = 1.2
+    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.72)' : '#0f172a'
+    ctx.lineWidth = 1.1
     ctx.beginPath()
-    ctx.moveTo(14, 0)
-    ctx.lineTo(-10, -8)
-    ctx.lineTo(-6, 0)
-    ctx.lineTo(-10, 8)
+    ctx.moveTo(13, 0)
+    ctx.lineTo(-9, -7.5)
+    ctx.lineTo(-5.5, 0)
+    ctx.lineTo(-9, 7.5)
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
     ctx.restore()
 
-    ctx.fillStyle = '#e6edf7'
+    ctx.fillStyle = isDark ? '#e5e7eb' : '#111827'
     ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace'
-    const label = `#${entity.id} ${entity.objectType}`
-    ctx.fillText(label, sx + 14, sy - 10)
+    ctx.fillText(`#${entity.id} ${entity.objectType}`, sx + 13, sy - 9)
 
     const hudParts: string[] = []
     if (entity.fuel !== null) {
-      hudParts.push(`F:${entity.fuel}`)
+      hudParts.push(`Т:${entity.fuel}`)
     }
     if (entity.ammo !== null) {
-      hudParts.push(`A:${entity.ammo}`)
+      hudParts.push(`Б:${entity.ammo}`)
     }
     if (hudParts.length > 0) {
-      ctx.fillStyle = '#93a4bd'
+      ctx.fillStyle = isDark ? '#9ca3af' : '#4b5563'
       ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace'
-      ctx.fillText(hudParts.join(' '), sx + 14, sy + 6)
+      ctx.fillText(hudParts.join(' '), sx + 13, sy + 6)
     }
   }
 }
@@ -177,7 +198,7 @@ function onPointerUp(): void {
 }
 
 watch(
-  () => [props.entities, props.step, props.status, props.winner],
+  () => [props.entities, props.step, props.status, props.winner, props.theme],
   () => render(),
   { deep: true }
 )
@@ -194,23 +215,23 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="stack">
-    <div class="row" style="justify-content: space-between">
+    <div class="row-between">
       <div class="row">
-        <span class="badge mono">Step: {{ step }}</span>
-        <span class="badge">{{ status }}</span>
-        <span v-if="winner" class="badge ok">Winner: {{ winner }}</span>
+        <span class="badge mono">Шаг: {{ step }}</span>
+        <span class="badge">{{ statusLabel }}</span>
+        <span v-if="winner" class="badge ok">Победитель: {{ winner }}</span>
       </div>
       <div class="row">
-        <button type="button" @click="autoFit">Auto-Fit</button>
-        <button type="button" @click="zoom = Math.min(80, zoom * 1.2); render()">Zoom +</button>
-        <button type="button" @click="zoom = Math.max(8, zoom * 0.8); render()">Zoom -</button>
+        <button type="button" class="sm" @click="autoFit">По размеру</button>
+        <button type="button" class="sm" @click="zoom = Math.min(80, zoom * 1.2); render()">+</button>
+        <button type="button" class="sm" @click="zoom = Math.max(8, zoom * 0.8); render()">−</button>
       </div>
     </div>
 
     <div class="canvas-shell">
       <canvas
         ref="canvasRef"
-        aria-label="SpaceBattle 2D arena canvas"
+        aria-label="Игровое поле SpaceBattle 2D"
         @wheel="onWheel"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
@@ -218,8 +239,8 @@ onBeforeUnmount(() => {
         @pointerleave="onPointerUp"
       />
       <div v-if="gameOver" class="canvas-overlay">
-        <div class="badge ok" style="font-size: 1rem">GAME OVER</div>
-        <div>Winner: <strong>{{ winner ?? 'Draw' }}</strong></div>
+        <div class="badge ok" style="font-size: 14px">МАТЧ ЗАВЕРШЁН</div>
+        <div>Победитель: <strong>{{ winner ?? 'Ничья' }}</strong></div>
       </div>
     </div>
   </div>
