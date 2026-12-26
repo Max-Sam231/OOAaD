@@ -24,6 +24,8 @@ namespace SpaceBattle.Server
 
         public TimeSpan ThreadJoinTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
+        public IGameConnectionRegistry Connections { get; set; } = new NullGameConnectionRegistry();
+
         public int EnsureThreadTracked(ServerThread thread)
         {
             lock (_sync)

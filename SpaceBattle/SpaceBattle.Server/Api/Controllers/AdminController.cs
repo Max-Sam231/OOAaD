@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using SpaceBattle.Server.Api.Auth;
 
 namespace SpaceBattle.Server.Api.Controllers
 {
@@ -18,6 +19,13 @@ namespace SpaceBattle.Server.Api.Controllers
         [HttpPost("shutdown")]
         public IActionResult Shutdown([FromQuery] string? snapshotPath)
         {
+            var validation = _context.AuthValidator.Validate(HttpContext.Request, UserRole.Admin);
+            if (!validation.IsAllowed)
+            {
+                Response.StatusCode = validation.StatusCode;
+                return Content(validation.ErrorBody, "application/json");
+            }
+
             var normalizedSnapshotPath = string.IsNullOrWhiteSpace(snapshotPath) ? null : snapshotPath;
             _context.ExecuteShutdown(normalizedSnapshotPath);
             _lifetime.StopApplication();
@@ -27,6 +35,13 @@ namespace SpaceBattle.Server.Api.Controllers
         [HttpPost("hot-reload")]
         public IActionResult HotReload([FromQuery] string? pluginsDir)
         {
+            var validation = _context.AuthValidator.Validate(HttpContext.Request, UserRole.Admin);
+            if (!validation.IsAllowed)
+            {
+                Response.StatusCode = validation.StatusCode;
+                return Content(validation.ErrorBody, "application/json");
+            }
+
             if (string.IsNullOrWhiteSpace(pluginsDir))
             {
                 return BadRequest();

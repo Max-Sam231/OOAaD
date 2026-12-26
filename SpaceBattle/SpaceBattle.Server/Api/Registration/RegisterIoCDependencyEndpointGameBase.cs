@@ -32,19 +32,21 @@ namespace SpaceBattle.Server.Api
                     && owner is string ownerId
                     ? ownerId
                     : string.Empty);
+            var anonymousPolicy = new AnonymousAuthorizationPolicy();
+            var ownerPolicy = new OwnerAuthorizationPolicy();
+            Register("Game.Message.Authorize.Anonymous", _ => anonymousPolicy);
+            Register("Game.Message.Authorize.Owner", _ => ownerPolicy);
             Register(
                 "Game.Message.Authorize",
                 args =>
                 {
                     var command = (ICommand)args[0];
                     var message = (CommandDescription)args[1];
-                    if (string.IsNullOrEmpty(message.PlayerId))
-                    {
-                        return command;
-                    }
-
-                    var owner = Ioc.Resolve<string>("Game.Item.Owner", args[2]);
-                    return Ioc.Resolve<ICommand>("Commands.Authorize", command, message.PlayerId, owner);
+                    var policyKey = string.IsNullOrEmpty(message.PlayerId)
+                        ? "Game.Message.Authorize.Anonymous"
+                        : "Game.Message.Authorize.Owner";
+                    var policy = Ioc.Resolve<IMessageAuthorizationPolicy>(policyKey);
+                    return policy.Authorize(command, message, args[2]);
                 });
             Register(
                 "Game.Message.Command",

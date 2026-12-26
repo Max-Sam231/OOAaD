@@ -8,6 +8,14 @@ namespace SpaceBattle.Server
 {
     public static class TransferHttpRequestBuilder
     {
+        private static readonly Dictionary<MessageRoutingStatus, (int StatusCode, string Body)> ForwardRoutingResponses =
+            new Dictionary<MessageRoutingStatus, (int StatusCode, string Body)>
+            {
+                [MessageRoutingStatus.Accepted] = (200, "{\"status\":\"accepted\"}"),
+                [MessageRoutingStatus.GameNotFound] = (404, "{\"error\":\"game_not_found\"}"),
+                [MessageRoutingStatus.QueueFull] = (503, "{\"error\":\"queue_full\"}"),
+            };
+
         public static HttpRequestMessage BuildImportRequest(
             string targetBaseUrl,
             string gameId,
@@ -207,18 +215,7 @@ namespace SpaceBattle.Server
                 return (400, "{\"error\":\"invalid_message\"}");
             }
 
-            var status = router.Route(description);
-            if (status == MessageRoutingStatus.Accepted)
-            {
-                return (200, "{\"status\":\"accepted\"}");
-            }
-
-            if (status == MessageRoutingStatus.GameNotFound)
-            {
-                return (404, "{\"error\":\"game_not_found\"}");
-            }
-
-            return (503, "{\"error\":\"queue_full\"}");
+            return ForwardRoutingResponses[router.Route(description)];
         }
 
         public static async Task<string> ReadRequestBodyAsync(Stream body, CancellationToken ct)

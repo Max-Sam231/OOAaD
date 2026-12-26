@@ -134,6 +134,37 @@ namespace SpaceBattle.Server.Api
             return buffer.WrittenMemory;
         }
 
+        public static CommandDescription WithPlayerId(CommandDescription source, string playerId)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+
+            return new CommandDescription
+            {
+                Id = source.Id,
+                Type = source.Type,
+                GameItemId = source.GameItemId,
+                GameId = source.GameId,
+                PlayerId = playerId,
+                Step = source.Step,
+                Args = source.Args,
+            };
+        }
+
+        public static ReadOnlyMemory<byte> EncodeGameMigrated(string gameId, string targetUrl)
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("type", "game_migrated");
+                writer.WriteString("game_id", gameId);
+                writer.WriteString("target_url", targetUrl);
+                writer.WriteEndObject();
+            }
+
+            return buffer.WrittenMemory;
+        }
+
         public static ReadOnlyMemory<byte> EncodeGameOver(
             string gameId,
             long step,

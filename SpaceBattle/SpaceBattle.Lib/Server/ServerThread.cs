@@ -22,6 +22,8 @@ namespace SpaceBattle.Lib
 
         public bool IsRunning => _thread.IsAlive;
 
+        public int QueueDepth => _inbox.Count;
+
         public void Receive(ICommand command)
         {
             _inbox.Add(command);

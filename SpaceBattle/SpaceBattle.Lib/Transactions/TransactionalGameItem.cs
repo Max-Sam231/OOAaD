@@ -35,10 +35,7 @@ namespace SpaceBattle.Lib
             }
             set
             {
-                if (!_transactions.TryWrite(_item, key, value))
-                {
-                    _item[key] = value;
-                }
+                _transactions.Write(_item, key, value);
             }
         }
 
@@ -105,12 +102,7 @@ namespace SpaceBattle.Lib
                 return false;
             }
 
-            if (!_transactions.TryRemove(_item, key))
-            {
-                return _item.Remove(key);
-            }
-
-            return true;
+            return _transactions.Remove(_item, key);
         }
 
         public bool Remove(KeyValuePair<string, object> item)
@@ -125,16 +117,7 @@ namespace SpaceBattle.Lib
 
         public void Clear()
         {
-            if (!_transactions.IsActive)
-            {
-                _item.Clear();
-                return;
-            }
-
-            foreach (var key in Keys)
-            {
-                _transactions.TryRemove(_item, key);
-            }
+            _transactions.Clear(_item, () => Keys);
         }
 
         public Dictionary<string, object> View()

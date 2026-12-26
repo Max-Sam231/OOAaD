@@ -48,7 +48,18 @@ namespace SpaceBattle.Test
                 Assert.Contains("POST migrate/start", routes);
                 Assert.Contains("POST migrate/import", routes);
                 Assert.Contains("POST migrate/forward", routes);
-                Assert.Equal(7, routes.Count);
+                Assert.Contains("POST migrate/thread", routes);
+                Assert.Contains("POST auth/register", routes);
+                Assert.Contains("POST auth/login", routes);
+                Assert.Contains("GET auth/users", routes);
+                Assert.Contains("POST auth/admins", routes);
+                Assert.Contains("GET games", routes);
+                Assert.Contains("GET games/{gameId}", routes);
+                Assert.Contains("POST games", routes);
+                Assert.Contains("POST games/from-text", routes);
+                Assert.Contains("GET cluster/state", routes);
+                Assert.Contains("GET metrics", routes);
+                Assert.Equal(18, routes.Count);
             }
             finally
             {

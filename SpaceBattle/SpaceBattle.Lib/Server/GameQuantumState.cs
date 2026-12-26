@@ -4,6 +4,7 @@ namespace SpaceBattle.Lib
     {
         private readonly int _commandLimit;
         private int _executed;
+        private IGameQuantumState _mode = GameQuantumStateFactory.Attached;
 
         public GameQuantumState(int commandLimit)
         {
@@ -15,41 +16,44 @@ namespace SpaceBattle.Lib
             _commandLimit = commandLimit;
         }
 
-        public bool IsIdle { get; private set; }
+        public bool IsIdle => _mode.IsIdle;
 
-        public bool IsDetached { get; private set; }
+        public bool IsDetached => _mode.IsDetached;
 
         public void Start()
         {
             _executed = 0;
-            IsIdle = false;
+            _mode = _mode.OnStart();
         }
 
         public void MarkIdle()
         {
-            IsIdle = true;
+            _mode = _mode.OnMarkIdle();
         }
 
         public void Detach()
         {
-            IsDetached = true;
+            _mode = _mode.OnDetach();
         }
 
         public void Reattach()
         {
-            IsDetached = false;
+            _mode = _mode.OnReattach();
         }
 
         public bool CanContinue()
         {
-            if (IsIdle || IsDetached || _executed >= _commandLimit)
-            {
-                return false;
-            }
+            return _mode.CanContinue(ref _executed, _commandLimit);
+        }
 
-            _executed++;
+        internal void ExecuteQuantum(App.ICommand game, IGameScheduler scheduler, App.ICommand turn)
+        {
+            _mode.ExecuteQuantum(game, this, scheduler, turn);
+        }
 
-            return true;
+        internal void RescheduleIfReady(IGameScheduler scheduler, App.ICommand turn)
+        {
+            _mode.RescheduleIfReady(scheduler, turn);
         }
     }
 }
