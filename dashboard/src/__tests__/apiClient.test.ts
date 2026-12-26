@@ -9,6 +9,7 @@ import {
   parsePrometheusMetrics,
   seekReplay
 } from '../api/client'
+import { buildStandardMatchRulesJson } from '../data/presets'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -131,5 +132,25 @@ describe('Replay API client', () => {
       to_step: 4,
       rules_config_override: '{"b":2}'
     })
+  })
+})
+
+describe('buildStandardMatchRulesJson', () => {
+  it('builds GameRulesParserBuilder-compatible rules with primary owner', () => {
+    const parsed = JSON.parse(buildStandardMatchRulesJson('user-123'))
+    expect(parsed.version).toBe('1.0.0')
+    expect(parsed.entities).toHaveLength(3)
+    expect(parsed.entities[0].id).toBe(1)
+    expect(parsed.entities[0].properties).toMatchObject({
+      ObjectId: { type: 'System.Int32', value: 1 },
+      ObjectType: { type: 'System.String', value: 'Ship' },
+      OwnerId: { type: 'System.String', value: 'user-123' },
+      Position: { type: 'SpaceBattle.Lib.Vector', value: [3, 10] }
+    })
+    expect(parsed.entities[1].properties.OwnerId.value).toBe('player-2')
+    expect(parsed.entities[2].properties.OwnerId.value).toBe('player-2')
+    expect(parsed.actions.Move.steps).toContain('Commands.Move')
+    expect(parsed.actions.Rotate.steps).toEqual(['Commands.Rotate'])
+    expect(parsed.actions.Shoot.steps).toContain('Commands.SpawnEntity')
   })
 })

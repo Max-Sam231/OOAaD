@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createGame, createGameFromText, listGames } from '../api/client'
 import { decodeEntities, GameSocketClient, type ConnectionState } from '../api/gameSocket'
-import { RUSSIAN_DSL_PRESET, STANDARD_MATCH_RULES_JSON } from '../data/presets'
+import { buildStandardMatchRulesJson, RUSSIAN_DSL_PRESET } from '../data/presets'
 import { useSession } from '../composables/useSession'
 import { useTheme } from '../composables/useTheme'
 import type { DecodedEntity, GameSummaryDto, PlayerCommandType, ServerFrame } from '../types/api'
@@ -28,8 +28,10 @@ const threadIndex = ref(0)
 const commandLimit = ref(1000)
 const createMode = ref<'json' | 'dsl'>('json')
 const newGameId = ref('')
-const rulesJson = ref(STANDARD_MATCH_RULES_JSON)
+const rulesJson = ref(buildStandardMatchRulesJson(session.state.userId))
+const rulesEditedManually = ref(false)
 const dslText = ref(RUSSIAN_DSL_PRESET)
+let demoSequenceTimer: ReturnType<typeof setTimeout> | null = null
 
 const connectionState = ref<ConnectionState>('disconnected')
 const activeSocketUrl = ref('')
@@ -164,7 +166,7 @@ function sendPlayerCommand(commandType: PlayerCommandType): void {
     type: commandType,
     game_item_id: Number(selectedShipId.value),
     game_id: selectedGameId.value,
-    player_id: session.state.username ?? 'player-1',
+    player_id: session.state.userId ?? session.state.username ?? 'player-1',
     step: step.value
   })
   if (!sent) {
@@ -172,6 +174,63 @@ function sendPlayerCommand(commandType: PlayerCommandType): void {
     return
   }
   pushLog(`отправлено ${commandType} для корабля #${selectedShipId.value}`)
+}
+
+function clearDemoSequence(): void {
+  if (demoSequenceTimer !== null) {
+    clearTimeout(demoSequenceTimer)
+    demoSequenceTimer = null
+  }
+}
+
+function runDemoSequence(): void {
+  clearDemoSequence()
+  const sequence: PlayerCommandType[] = [
+    'Macro.Move',
+    'Macro.Move',
+    'Macro.Shoot',
+    'Macro.Rotate',
+    'Macro.Move'
+  ]
+  let index = 0
+  const tick = () => {
+    if (index >= sequence.length || connectionState.value !== 'connected') {
+      demoSequenceTimer = null
+      return
+    }
+    sendPlayerCommand(sequence[index])
+    index += 1
+    if (index < sequence.length) {
+      demoSequenceTimer = setTimeout(tick, 300)
+    } else {
+      demoSequenceTimer = null
+    }
+  }
+  tick()
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  if (connectionState.value !== 'connected' || mode.value !== 'player') {
+    return
+  }
+  const target = event.target as HTMLElement | null
+  if (target) {
+    const tag = target.tagName.toLowerCase()
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+      return
+    }
+  }
+  const key = event.key.toLowerCase()
+  if (key === 'w' || key === 'ц') {
+    event.preventDefault()
+    sendPlayerCommand('Macro.Move')
+  } else if (key === 'r' || key === 'к') {
+    event.preventDefault()
+    sendPlayerCommand('Macro.Rotate')
+  } else if (event.code === 'Space' || event.key === ' ') {
+    event.preventDefault()
+    sendPlayerCommand('Macro.Shoot')
+  }
 }
 
 async function handleCreateGame(): Promise<void> {
@@ -198,6 +257,10 @@ async function handleCreateGame(): Promise<void> {
       )
     }
     notice.value = { kind: 'success', text: `Создан матч ${created.game_id}` }
+    if (session.state.role !== 'Spectator') {
+      mode.value = 'player'
+      selectedShipId.value = 1
+    }
     await refreshGames()
     selectedGameId.value = created.game_id
     connectToSelectedGame()
@@ -208,6 +271,15 @@ async function handleCreateGame(): Promise<void> {
     }
   }
 }
+
+watch(
+  () => session.state.userId,
+  (userId) => {
+    if (!rulesEditedManually.value) {
+      rulesJson.value = buildStandardMatchRulesJson(userId)
+    }
+  }
+)
 
 watch(
   () => session.state.activeNodeUrl,
@@ -229,9 +301,12 @@ watch(
 
 onMounted(() => {
   refreshGames()
+  window.addEventListener('keydown', onKeyDown)
 })
 
 onBeforeUnmount(() => {
+  clearDemoSequence()
+  window.removeEventListener('keydown', onKeyDown)
   socketClient.disconnect()
 })
 </script>
@@ -359,6 +434,13 @@ onBeforeUnmount(() => {
               <button type="button" class="danger" @click="sendPlayerCommand('Macro.Shoot')">
                 Выстрел
               </button>
+              <button
+                type="button"
+                :disabled="connectionState !== 'connected'"
+                @click="runDemoSequence"
+              >
+                Серия ходов (демо)
+              </button>
             </div>
           </div>
 
@@ -399,7 +481,12 @@ onBeforeUnmount(() => {
               </div>
               <div class="field">
                 <label for="rules-json">Правила (JSON)</label>
-                <textarea id="rules-json" v-model="rulesJson" rows="7" />
+                <textarea
+                  id="rules-json"
+                  v-model="rulesJson"
+                  rows="7"
+                  @input="rulesEditedManually = true"
+                />
               </div>
             </template>
 
@@ -425,6 +512,7 @@ onBeforeUnmount(() => {
             :status="gameStatus"
             :winner="winner"
             :game-over="gameOver"
+            :selected-entity-id="selectedShipId"
             :theme="theme"
           />
         </section>

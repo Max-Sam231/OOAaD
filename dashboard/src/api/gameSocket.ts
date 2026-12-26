@@ -75,7 +75,7 @@ export function decodeEntities(objects: Record<string, RawEntityProperties>): De
     const angle = props.Angle?.value
     return {
       id,
-      objectType: typeof props.ObjectType?.value === 'string' ? props.ObjectType.value : 'Неизвестно',
+      objectType: typeof props.ObjectType?.value === 'string' ? props.ObjectType.value : 'Корабль',
       ownerId: typeof props.OwnerId?.value === 'string' ? props.OwnerId.value : '',
       x: Array.isArray(pos) && typeof pos[0] === 'number' ? pos[0] : 0,
       y: Array.isArray(pos) && typeof pos[1] === 'number' ? pos[1] : 0,
