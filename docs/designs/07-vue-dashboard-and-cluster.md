@@ -1,6 +1,6 @@
 # Спецификация `07`: Vue 3 дашборд (`dashboard/`) и скрипт запуска кластера
 
-> **Статус:** Design Spec (UI не реализуется до завершения Specs `05` и `06`)  
+> **Статус:** Implemented (`dashboard/` + `scripts/start-cluster.sh`)  
 > **Связанные решения:** [`D-027`, `D-028`](../DECISIONS.md)  
 > **Зависимости (DAG):** `06-auth-spectator-and-control-api.md`
 
