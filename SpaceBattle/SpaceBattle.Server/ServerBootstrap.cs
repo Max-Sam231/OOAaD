@@ -36,6 +36,8 @@ namespace SpaceBattle.Server
             }
             finally
             {
+                context.ServerRuntime.StopAllThreads(hard: true);
+                await context.ServerRuntime.DisposeRemoteChannelsAsync();
                 await app.DisposeAsync();
             }
         }

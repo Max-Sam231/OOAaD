@@ -1,4 +1,4 @@
-namespace SpaceBattle.Lib
+namespace SpaceBattle.Server
 {
     public interface IGameCommandSending
     {

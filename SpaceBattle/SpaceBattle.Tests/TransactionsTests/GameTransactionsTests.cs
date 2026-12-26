@@ -160,13 +160,32 @@ namespace SpaceBattle.Test
         }
 
         [Fact]
-        public void RemoveAndClear_InsideTransaction_ThrowNotSupportedException()
+        public void RemoveAndClear_InsideTransaction_StageTombstonesUntilCommitOrRollback()
         {
+            _stored["Name"] = "ship";
+            _stored["Shield"] = 1;
+
             _transactions.Begin();
 
-            Assert.Throws<NotSupportedException>(() => _item.Remove("Fuel"));
-            Assert.Throws<NotSupportedException>(() => _item.Remove(new KeyValuePair<string, object>("Fuel", 10)));
-            Assert.Throws<NotSupportedException>(_item.Clear);
+            Assert.True(_item.Remove("Name"));
+            Assert.False(_item.Remove("Name"));
+            Assert.True(_item.Remove(new KeyValuePair<string, object>("Shield", 1)));
+            Assert.False(_item.ContainsKey("Name"));
+            Assert.False(_item.ContainsKey("Shield"));
+            Assert.True(_stored.ContainsKey("Name"));
+            Assert.True(_stored.ContainsKey("Shield"));
+
+            _item.Clear();
+            Assert.Empty(_item);
+            Assert.Equal(3, _stored.Count);
+
+            _transactions.Rollback();
+            Assert.Equal(3, _item.Count);
+
+            _transactions.Begin();
+            Assert.True(_item.Remove("Name"));
+            _transactions.Commit();
+            Assert.False(_stored.ContainsKey("Name"));
         }
 
         [Fact]

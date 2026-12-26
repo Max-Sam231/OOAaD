@@ -45,5 +45,16 @@ namespace SpaceBattle.Lib
 
             return read(value);
         }
+
+        public IDictionary<string, object> ReadItem(IReadOnlyDictionary<string, Dictionary<string, JsonElement>> written)
+        {
+            var result = new Dictionary<string, object>(written.Count, StringComparer.Ordinal);
+            foreach (var property in written)
+            {
+                result[property.Key] = Read(property.Value);
+            }
+
+            return result;
+        }
     }
 }

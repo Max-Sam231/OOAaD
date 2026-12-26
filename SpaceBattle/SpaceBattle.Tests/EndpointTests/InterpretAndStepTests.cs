@@ -4,6 +4,7 @@ using App.Scopes;
 using NSubstitute;
 using SpaceBattle.Lib;
 using SpaceBattle.Server.Api;
+using SpaceBattle.Server;
 
 namespace SpaceBattle.Test
 {

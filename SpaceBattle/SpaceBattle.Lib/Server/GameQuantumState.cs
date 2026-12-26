@@ -17,6 +17,8 @@ namespace SpaceBattle.Lib
 
         public bool IsIdle { get; private set; }
 
+        public bool IsDetached { get; private set; }
+
         public void Start()
         {
             _executed = 0;
@@ -28,9 +30,19 @@ namespace SpaceBattle.Lib
             IsIdle = true;
         }
 
+        public void Detach()
+        {
+            IsDetached = true;
+        }
+
+        public void Reattach()
+        {
+            IsDetached = false;
+        }
+
         public bool CanContinue()
         {
-            if (IsIdle || _executed >= _commandLimit)
+            if (IsIdle || IsDetached || _executed >= _commandLimit)
             {
                 return false;
             }

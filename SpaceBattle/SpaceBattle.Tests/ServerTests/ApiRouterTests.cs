@@ -45,10 +45,15 @@ namespace SpaceBattle.Test
                 Assert.Contains("GET ws", routes);
                 Assert.Contains("POST admin/shutdown", routes);
                 Assert.Contains("POST admin/hot-reload", routes);
-                Assert.Equal(4, routes.Count);
+                Assert.Contains("POST migrate/start", routes);
+                Assert.Contains("POST migrate/import", routes);
+                Assert.Contains("POST migrate/forward", routes);
+                Assert.Equal(7, routes.Count);
             }
             finally
             {
+                context.ServerRuntime.StopAllThreads(hard: true);
+                await context.ServerRuntime.DisposeRemoteChannelsAsync();
                 await app.DisposeAsync();
             }
         }

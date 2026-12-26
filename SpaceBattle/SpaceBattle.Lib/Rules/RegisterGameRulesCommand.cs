@@ -38,7 +38,7 @@ namespace SpaceBattle.Lib
                     var properties = template.Value;
                     Register(
                         "Game.Entity.Template." + template.Key,
-                        _ => GameSnapshotBuilder.ReadItem(properties, Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs")));
+                        _ => Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs").ReadItem(properties));
                 }
 
                 Register(
@@ -47,7 +47,7 @@ namespace SpaceBattle.Lib
                     {
                         var entityType = (string)args[0];
                         return _config.Templates.TryGetValue(entityType, out var properties)
-                            ? GameSnapshotBuilder.ReadItem(properties, Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs"))
+                            ? Ioc.Resolve<SnapshotValueCodecs>("Snapshot.Codecs").ReadItem(properties)
                             : new Dictionary<string, object>();
                     });
             }
@@ -66,7 +66,7 @@ namespace SpaceBattle.Lib
 
                 foreach (var entity in _config.Entities)
                 {
-                    var raw = GameSnapshotBuilder.ReadItem(entity.Properties, codecs);
+                    var raw = codecs.ReadItem(entity.Properties);
                     var item = Ioc.Resolve<IDictionary<string, object>>("Game.Item.Create", raw);
                     repository.Set(entity.Id, item);
                     maxId = Math.Max(maxId, entity.Id);

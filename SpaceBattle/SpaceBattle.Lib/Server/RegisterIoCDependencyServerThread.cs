@@ -9,7 +9,18 @@ namespace SpaceBattle.Lib
         {
             Register("Server.Thread.Create", args =>
             {
-                var inbox = new BlockingCollection<ICommand>();
+                BlockingCollection<ICommand> inbox;
+                if (args.Length == 0)
+                {
+                    inbox = new BlockingCollection<ICommand>();
+                }
+                else
+                {
+                    var boundedCapacity = (int)args[0];
+                    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(boundedCapacity);
+                    inbox = new BlockingCollection<ICommand>(boundedCapacity);
+                }
+
                 var scheduler = new RoundRobinGameScheduler();
                 var state = new ServerThreadState(inbox, scheduler);
                 var loop = new ServerThreadLoopCommand(inbox, scheduler, state);
@@ -18,11 +29,18 @@ namespace SpaceBattle.Lib
                 return new ServerThread(new Thread(body.Execute) { IsBackground = true }, inbox, scheduler, state);
             });
 
+            var currentScope = (IDictionary<string, Func<object[], object>>)Ioc.Resolve<object>("IoC.Scope.Current");
+            currentScope["Server.Thread.TryEnqueue"] = args =>
+            {
+                var receiver = (ITryCommandReceiver)args[0];
+                return (Func<ICommand, bool>)receiver.TryReceive;
+            };
+
             Register("Server.Thread.Stop.Hard", args =>
             {
                 var thread = (ServerThread)args[0];
 
-                return new SendCommand(new HardStopServerThreadCommand(thread.State), thread);
+                return new HardStopServerThreadCommand(thread.State);
             });
 
             Register("Server.Thread.Stop.Soft", args =>
@@ -30,6 +48,13 @@ namespace SpaceBattle.Lib
                 var thread = (ServerThread)args[0];
 
                 return new SendCommand(new SoftStopServerThreadCommand(thread.State), thread);
+            });
+
+            Register("Server.Thread.Quiesce", args =>
+            {
+                var thread = (ServerThread)args[0];
+
+                return new SendCommand(new QuiesceServerThreadCommand(thread.State), thread);
             });
         }
 

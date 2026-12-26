@@ -17,6 +17,11 @@ namespace SpaceBattle.Lib
 
         public void Execute()
         {
+            if (_state.IsDetached)
+            {
+                return;
+            }
+
             _state.Start();
 
             try
@@ -25,7 +30,7 @@ namespace SpaceBattle.Lib
             }
             finally
             {
-                if (!_state.IsIdle)
+                if (!_state.IsIdle && !_state.IsDetached)
                 {
                     _scheduler.MakeReady(this);
                 }

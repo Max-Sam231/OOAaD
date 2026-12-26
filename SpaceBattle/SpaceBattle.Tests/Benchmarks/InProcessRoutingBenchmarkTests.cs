@@ -28,6 +28,7 @@ namespace SpaceBattle.Test
         [Fact]
         public void InProcessRouting_Processes100kMessagesAboveThroughputFloor()
         {
+            const int warmupPerGame = 32;
             const int gameCount = 4;
             const int messagesPerGame = 25_000;
             const int totalMessages = gameCount * messagesPerGame;
@@ -56,8 +57,8 @@ namespace SpaceBattle.Test
                     serverScope,
                     new DelegatingCommand(() =>
                     {
-                        new RegisterIoCDependencyServerThread().Execute();
                         new RegisterIoCDependencyEndpoint().Execute();
+                        new RegisterIoCDependencyServerThread().Execute();
                         Ioc.Resolve<ICommand>(
                             "IoC.Register",
                             "Exception.Handle",
@@ -67,6 +68,8 @@ namespace SpaceBattle.Test
 
                         router = Ioc.Resolve<IGameRouter>("Server.Router");
 
+                        var expectedPerGame = warmupPerGame + messagesPerGame;
+                        using var warmupGate = new CountdownEvent(gameCount);
                         for (var i = 0; i < gameCount; i++)
                         {
                             var gameId = $"bench-game-{i}";
@@ -78,13 +81,17 @@ namespace SpaceBattle.Test
                             var quantumState = new GameQuantumState(1024);
                             var repo = new EnumerableGameObjectRepository();
                             repo.Set(1, new Dictionary<string, object>());
-                            var localCount = 0;
+                            var gameCountLocal = 0;
                             var tickCommand = new DelegatingCommand(() =>
                             {
-                                localCount++;
-                                if (localCount == messagesPerGame)
+                                gameCountLocal++;
+                                if (gameCountLocal == warmupPerGame)
                                 {
-                                    Interlocked.Add(ref processed, localCount);
+                                    warmupGate.Signal();
+                                }
+                                else if (gameCountLocal == expectedPerGame)
+                                {
+                                    Interlocked.Add(ref processed, messagesPerGame);
                                     allDone.Signal();
                                 }
                             });
@@ -120,6 +127,23 @@ namespace SpaceBattle.Test
 
                             worker.Start();
                         }
+
+                        for (var g = 0; g < gameCount; g++)
+                        {
+                            var gameId = $"bench-game-{g}";
+                            for (var s = 0; s < warmupPerGame; s++)
+                            {
+                                router.Route(new CommandDescription
+                                {
+                                    GameId = gameId,
+                                    Type = "Commands.Tick",
+                                    GameItemId = 1,
+                                    Step = s,
+                                });
+                            }
+                        }
+
+                        Assert.True(warmupGate.Wait(TimeSpan.FromSeconds(10)));
                     })).Execute();
 
                 var batches = new CommandDescription[gameCount][];
@@ -134,7 +158,7 @@ namespace SpaceBattle.Test
                             GameId = gameId,
                             Type = "Commands.Tick",
                             GameItemId = 1,
-                            Step = s,
+                            Step = warmupPerGame + s,
                         };
                     }
 
