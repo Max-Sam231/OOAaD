@@ -40,9 +40,11 @@ describe('parseServerFrame', () => {
         y: 4,
         angleNumerator: 2,
         angleDenominator: 8,
+        speed: null,
         fuel: 90,
         ammo: 4,
-        isAlive: true
+        isAlive: true,
+        extraProperties: {}
       })
     }
   })
@@ -126,9 +128,11 @@ describe('parseServerFrame', () => {
         y: 12,
         angleNumerator: 1,
         angleDenominator: 8,
+        speed: null,
         fuel: 40,
         ammo: 3,
-        isAlive: true
+        isAlive: true,
+        extraProperties: {}
       }
     ])
   })

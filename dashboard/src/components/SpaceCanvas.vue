@@ -19,12 +19,47 @@ const props = withDefaults(
   }
 )
 
+interface AnimEntity {
+  entity: DecodedEntity
+  startX: number
+  startY: number
+  startAngle: number
+  targetX: number
+  targetY: number
+  targetAngle: number
+  startTime: number
+  x: number
+  y: number
+  angle: number
+  maxFuel: number
+}
+
+interface EffectItem {
+  kind: 'explosion' | 'muzzle'
+  x: number
+  y: number
+  color: string
+  startTime: number
+  duration: number
+}
+
+const TRANSITION_MS = 220
+const MAX_TRAIL_POINTS = 12
+
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const zoom = ref(24)
 const panX = ref(0)
 const panY = ref(0)
 const dragging = ref(false)
 const lastPointer = ref({ x: 0, y: 0 })
+
+const animEntities = new Map<string, AnimEntity>()
+const trails = new Map<string, Array<{ x: number; y: number }>>()
+const effects: EffectItem[] = []
+let prevSnapshotMap = new Map<string, DecodedEntity>()
+let prevStep = 0
+let rafId: number | null = null
+let reducedMotion = false
 
 const statusLabel = computed(() => {
   const s = props.status.toLowerCase()
@@ -34,6 +69,198 @@ const statusLabel = computed(() => {
   if (s === 'replay') return 'Реплей'
   return props.status
 })
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3)
+}
+
+function normalizeAngleDiff(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2)
+  if (diff > Math.PI) diff -= Math.PI * 2
+  if (diff < -Math.PI) diff += Math.PI * 2
+  return diff
+}
+
+function angleOf(entity: DecodedEntity): number {
+  return (entity.angleNumerator / entity.angleDenominator) * Math.PI * 2
+}
+
+function translateObjectType(objectType: string): string {
+  const lower = objectType.toLowerCase()
+  if (lower === 'ship') return 'Корабль'
+  if (lower === 'torpedo') return 'Торпеда'
+  return objectType
+}
+
+function isProjectile(objectType: string): boolean {
+  const lower = objectType.toLowerCase()
+  return lower.includes('torpedo') || lower.includes('торпеда') || lower.includes('rocket')
+}
+
+function colorForOwner(ownerId: string, objectType: string, isDark: boolean): string {
+  if (isProjectile(objectType)) {
+    return isDark ? '#fbbf24' : '#d97706'
+  }
+  if (ownerId.includes('1') || ownerId.toLowerCase().includes('alpha')) {
+    return isDark ? '#58a6ff' : '#0b6ea8'
+  }
+  if (ownerId.includes('2') || ownerId.toLowerCase().includes('nova')) {
+    return isDark ? '#f87171' : '#be123c'
+  }
+  return isDark ? '#a3e635' : '#4d7c0f'
+}
+
+function syncEntities(nextEntities: DecodedEntity[], nextStep: number): void {
+  const now = performance.now()
+  const isDark = props.theme === 'dark'
+
+  if (nextStep === 0 || nextStep < prevStep) {
+    trails.clear()
+    effects.length = 0
+  }
+
+  const nextMap = new Map<string, DecodedEntity>()
+  for (const entity of nextEntities) {
+    nextMap.set(entity.id, entity)
+  }
+
+  if (prevStep >= 0 && nextStep > 0) {
+    for (const [id, oldEntity] of prevSnapshotMap.entries()) {
+      const updated = nextMap.get(id)
+      const died =
+        !isProjectile(oldEntity.objectType) &&
+        oldEntity.isAlive &&
+        (!updated || !updated.isAlive)
+      if (died) {
+        effects.push({
+          kind: 'explosion',
+          x: oldEntity.x,
+          y: oldEntity.y,
+          color: colorForOwner(oldEntity.ownerId, oldEntity.objectType, isDark),
+          startTime: now,
+          duration: 520
+        })
+      }
+    }
+
+    for (const entity of nextEntities) {
+      if (isProjectile(entity.objectType) && !prevSnapshotMap.has(entity.id)) {
+        effects.push({
+          kind: 'muzzle',
+          x: entity.x,
+          y: entity.y,
+          color: isDark ? '#fde047' : '#d97706',
+          startTime: now,
+          duration: 240
+        })
+      }
+    }
+  }
+
+  const activeIds = new Set<string>()
+  for (const entity of nextEntities) {
+    activeIds.add(entity.id)
+    const targetAngle = angleOf(entity)
+    const existing = animEntities.get(entity.id)
+    const dist = existing
+      ? Math.hypot(entity.x - existing.x, entity.y - existing.y)
+      : Infinity
+    const snap = !existing || reducedMotion || dist > 10 || nextStep === 0
+
+    if (snap) {
+      animEntities.set(entity.id, {
+        entity,
+        startX: entity.x,
+        startY: entity.y,
+        startAngle: targetAngle,
+        targetX: entity.x,
+        targetY: entity.y,
+        targetAngle,
+        startTime: now,
+        x: entity.x,
+        y: entity.y,
+        angle: targetAngle,
+        maxFuel: Math.max(existing?.maxFuel ?? 0, entity.fuel ?? 0, 1)
+      })
+    } else {
+      existing.entity = entity
+      existing.startX = existing.x
+      existing.startY = existing.y
+      existing.startAngle = existing.angle
+      existing.targetX = entity.x
+      existing.targetY = entity.y
+      existing.targetAngle = targetAngle
+      existing.startTime = now
+      existing.maxFuel = Math.max(existing.maxFuel, entity.fuel ?? 0, 1)
+    }
+
+    const trail = trails.get(entity.id) ?? []
+    const last = trail[trail.length - 1]
+    if (!last || Math.hypot(entity.x - last.x, entity.y - last.y) > 0.05) {
+      trail.push({ x: entity.x, y: entity.y })
+      if (trail.length > MAX_TRAIL_POINTS) {
+        trail.shift()
+      }
+      trails.set(entity.id, trail)
+    }
+  }
+
+  for (const id of Array.from(animEntities.keys())) {
+    if (!activeIds.has(id)) {
+      animEntities.delete(id)
+      trails.delete(id)
+    }
+  }
+
+  prevSnapshotMap = nextMap
+  prevStep = nextStep
+  ensureLoop()
+}
+
+function needsAnimationFrame(now: number): boolean {
+  for (const item of animEntities.values()) {
+    if (now - item.startTime < TRANSITION_MS) {
+      return true
+    }
+  }
+  for (const fx of effects) {
+    if (now - fx.startTime < fx.duration) {
+      return true
+    }
+  }
+  return false
+}
+
+function ensureLoop(): void {
+  if (rafId !== null) {
+    return
+  }
+  rafId = requestAnimationFrame(tickFrame)
+}
+
+function tickFrame(now: number): void {
+  rafId = null
+
+  for (const item of animEntities.values()) {
+    const rawT = Math.min(1, (now - item.startTime) / TRANSITION_MS)
+    const t = reducedMotion ? 1 : easeOutCubic(rawT)
+    item.x = item.startX + (item.targetX - item.startX) * t
+    item.y = item.startY + (item.targetY - item.startY) * t
+    item.angle = item.startAngle + normalizeAngleDiff(item.startAngle, item.targetAngle) * t
+  }
+
+  for (let i = effects.length - 1; i >= 0; i--) {
+    if (now - effects[i].startTime >= effects[i].duration) {
+      effects.splice(i, 1)
+    }
+  }
+
+  render(now)
+
+  if (needsAnimationFrame(now)) {
+    rafId = requestAnimationFrame(tickFrame)
+  }
+}
 
 function autoFit(): void {
   const canvas = canvasRef.value
@@ -70,33 +297,7 @@ function autoFit(): void {
   render()
 }
 
-function translateObjectType(objectType: string): string {
-  const lower = objectType.toLowerCase()
-  if (lower === 'ship') return 'Корабль'
-  if (lower === 'torpedo') return 'Торпеда'
-  return objectType
-}
-
-function isProjectile(objectType: string): boolean {
-  const lower = objectType.toLowerCase()
-  return lower.includes('torpedo') || lower.includes('торпеда')
-}
-
-function colorForOwner(ownerId: string, objectType: string, isDark: boolean): string {
-  const lower = objectType.toLowerCase()
-  if (lower.includes('torpedo') || lower.includes('торпеда') || lower.includes('rocket')) {
-    return isDark ? '#fbbf24' : '#d97706'
-  }
-  if (ownerId.includes('1')) {
-    return isDark ? '#58a6ff' : '#0b6ea8'
-  }
-  if (ownerId.includes('2')) {
-    return isDark ? '#f87171' : '#be123c'
-  }
-  return isDark ? '#a3e635' : '#4d7c0f'
-}
-
-function render(): void {
+function render(now: number = performance.now()): void {
   const canvas = canvasRef.value
   if (!canvas) {
     return
@@ -180,10 +381,63 @@ function render(): void {
     }
   }
 
-  for (const entity of props.entities) {
-    const sx = panX.value + entity.x * scale
-    const sy = panY.value + entity.y * scale
-    const angleRad = (entity.angleNumerator / entity.angleDenominator) * Math.PI * 2
+  for (const item of animEntities.values()) {
+    const trail = trails.get(item.entity.id)
+    if (!trail || trail.length < 2) continue
+    const baseColor = colorForOwner(item.entity.ownerId, item.entity.objectType, isDark)
+    ctx.save()
+    ctx.lineCap = 'round'
+    ctx.lineWidth = isProjectile(item.entity.objectType) ? 1.5 : 2
+    for (let i = 1; i < trail.length; i++) {
+      const alpha = (i / trail.length) * 0.42
+      ctx.strokeStyle = baseColor
+      ctx.globalAlpha = alpha
+      ctx.beginPath()
+      ctx.moveTo(panX.value + trail[i - 1].x * scale, panY.value + trail[i - 1].y * scale)
+      ctx.lineTo(panX.value + trail[i].x * scale, panY.value + trail[i].y * scale)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  for (const fx of effects) {
+    const t = Math.min(1, (now - fx.startTime) / fx.duration)
+    const sx = panX.value + fx.x * scale
+    const sy = panY.value + fx.y * scale
+    ctx.save()
+    if (fx.kind === 'explosion') {
+      ctx.strokeStyle = fx.color
+      ctx.globalAlpha = 1 - t
+      ctx.lineWidth = 2.5 * (1 - t * 0.5)
+      ctx.beginPath()
+      ctx.arc(sx, sy, 8 + t * 34, 0, Math.PI * 2)
+      ctx.stroke()
+
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2
+        const r1 = 6 + t * 24
+        const r2 = r1 + 6 * (1 - t)
+        ctx.beginPath()
+        ctx.moveTo(sx + Math.cos(a) * r1, sy + Math.sin(a) * r1)
+        ctx.lineTo(sx + Math.cos(a) * r2, sy + Math.sin(a) * r2)
+        ctx.stroke()
+      }
+    } else {
+      ctx.strokeStyle = fx.color
+      ctx.globalAlpha = 0.85 * (1 - t)
+      ctx.lineWidth = 1.8
+      ctx.beginPath()
+      ctx.arc(sx, sy, 3 + t * 14, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  for (const item of animEntities.values()) {
+    const entity = item.entity
+    const sx = panX.value + item.x * scale
+    const sy = panY.value + item.y * scale
+    const angleRad = item.angle
     const color = entity.isAlive
       ? colorForOwner(entity.ownerId, entity.objectType, isDark)
       : isDark
@@ -232,17 +486,29 @@ function render(): void {
     ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace'
     ctx.fillText(`#${entity.id} ${displayType}`, sx + 13, sy - 9)
 
-    const hudParts: string[] = []
-    if (entity.fuel !== null) {
-      hudParts.push(`Т:${entity.fuel}`)
+    if (!isProjectile(entity.objectType) && entity.fuel !== null) {
+      const ratio = Math.max(0, Math.min(1, entity.fuel / item.maxFuel))
+      const barW = 34
+      const barH = 4
+      const bx = sx - barW / 2
+      const by = sy + 14
+      ctx.fillStyle = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'
+      ctx.fillRect(bx, by, barW, barH)
+      ctx.fillStyle = ratio > 0.5 ? '#10b981' : ratio >= 0.2 ? '#f59e0b' : '#ef4444'
+      ctx.fillRect(bx, by, barW * ratio, barH)
     }
-    if (entity.ammo !== null) {
-      hudParts.push(`Б:${entity.ammo}`)
-    }
-    if (hudParts.length > 0) {
-      ctx.fillStyle = isDark ? '#9ca3af' : '#4b5563'
-      ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace'
-      ctx.fillText(hudParts.join(' '), sx + 13, sy + 6)
+
+    if (!isProjectile(entity.objectType) && entity.ammo !== null && entity.ammo > 0) {
+      const maxPips = Math.min(entity.ammo, 8)
+      const pipSize = 3
+      const gap = 2
+      const totalW = maxPips * pipSize + (maxPips - 1) * gap
+      const pxStart = sx - totalW / 2
+      const py = sy + 20
+      ctx.fillStyle = isDark ? '#fbbf24' : '#d97706'
+      for (let i = 0; i < maxPips; i++) {
+        ctx.fillRect(pxStart + i * (pipSize + gap), py, pipSize, pipSize)
+      }
     }
   }
 }
@@ -284,17 +550,28 @@ watch(
 
 watch(
   () => [props.entities, props.step, props.status, props.winner, props.theme, props.selectedEntityId],
-  () => render(),
+  () => {
+    syncEntities(props.entities, props.step)
+  },
   { deep: true }
 )
 
 onMounted(() => {
+  reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  syncEntities(props.entities, props.step)
   autoFit()
-  window.addEventListener('resize', render)
+  window.addEventListener('resize', () => render())
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', render)
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId)
+    rafId = null
+  }
+  window.removeEventListener('resize', () => render())
 })
 </script>
 

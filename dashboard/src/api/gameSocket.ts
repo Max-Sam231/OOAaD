@@ -69,10 +69,42 @@ export function parseServerFrame(rawData: string): ServerFrame | null {
   return null
 }
 
+const CORE_ENTITY_KEYS = new Set([
+  'ObjectId',
+  'ObjectType',
+  'OwnerId',
+  'Position',
+  'Angle',
+  'Speed',
+  'Fuel',
+  'Ammo',
+  'IsAlive'
+])
+
+function formatPropertyValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '—'
+  }
+  if (Array.isArray(value)) {
+    return `[${value.join(', ')}]`
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value)
+  }
+  return String(value)
+}
+
 export function decodeEntities(objects: Record<string, RawEntityProperties>): DecodedEntity[] {
   return Object.entries(objects).map(([id, props]) => {
     const pos = props.Position?.value
     const angle = props.Angle?.value
+    const extraProperties: Record<string, string> = {}
+    for (const [key, typed] of Object.entries(props)) {
+      if (CORE_ENTITY_KEYS.has(key) || !typed) {
+        continue
+      }
+      extraProperties[key] = formatPropertyValue(typed.value)
+    }
     return {
       id,
       objectType: typeof props.ObjectType?.value === 'string' ? props.ObjectType.value : 'Корабль',
@@ -82,9 +114,11 @@ export function decodeEntities(objects: Record<string, RawEntityProperties>): De
       angleNumerator: Array.isArray(angle) && typeof angle[0] === 'number' ? angle[0] : 0,
       angleDenominator:
         Array.isArray(angle) && typeof angle[1] === 'number' && angle[1] !== 0 ? angle[1] : 8,
+      speed: typeof props.Speed?.value === 'number' ? props.Speed.value : null,
       fuel: typeof props.Fuel?.value === 'number' ? props.Fuel.value : null,
       ammo: typeof props.Ammo?.value === 'number' ? props.Ammo.value : null,
-      isAlive: typeof props.IsAlive?.value === 'boolean' ? props.IsAlive.value : true
+      isAlive: typeof props.IsAlive?.value === 'boolean' ? props.IsAlive.value : true,
+      extraProperties
     }
   })
 }

@@ -93,9 +93,19 @@ export interface DecodedEntity {
   y: number
   angleNumerator: number
   angleDenominator: number
+  speed: number | null
   fuel: number | null
   ammo: number | null
   isAlive: boolean
+  extraProperties: Record<string, string>
+}
+
+export interface DynamicActionSpec {
+  name: string
+  commandType: string
+  label: string
+  hotkey?: string
+  variant: 'primary' | 'default' | 'danger'
 }
 
 export interface StateServerFrame {
@@ -135,7 +145,7 @@ export type ServerFrame =
   | ErrorServerFrame
   | GameMigratedServerFrame
 
-export type PlayerCommandType = 'Macro.Move' | 'Macro.Rotate' | 'Macro.Shoot'
+export type PlayerCommandType = string
 
 export interface OutgoingPlayerCommand {
   id: string

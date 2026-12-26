@@ -1,11 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { createGame, createGameFromText, listGames } from '../api/client'
+import { createGame, createGameFromText, getReplay, listGames } from '../api/client'
+import { BotSimulationController, ensureBotAccount } from '../api/botSimulation'
 import { decodeEntities, GameSocketClient, type ConnectionState } from '../api/gameSocket'
-import { buildStandardMatchRulesJson, RUSSIAN_DSL_PRESET } from '../data/presets'
+import { extractActionsFromRulesJson } from '../api/rulesInspector'
+import {
+  buildBotBattleRulesJson,
+  buildLowFuelRulesJson,
+  buildNoWeaponsRulesJson,
+  buildStandardMatchRulesJson,
+  RUSSIAN_DSL_PRESET
+} from '../data/presets'
 import { useSession } from '../composables/useSession'
 import { useTheme } from '../composables/useTheme'
-import type { DecodedEntity, GameSummaryDto, PlayerCommandType, ServerFrame } from '../types/api'
+import type {
+  DecodedEntity,
+  DynamicActionSpec,
+  GameSummaryDto,
+  PlayerCommandType,
+  ServerFrame
+} from '../types/api'
 import SpaceCanvas from './SpaceCanvas.vue'
 
 const props = defineProps<{
@@ -20,6 +34,8 @@ const emit = defineEmits<{
 const session = useSession()
 const { theme } = useTheme()
 
+type PresetKey = 'standard' | 'no-weapons' | 'low-fuel'
+
 const games = ref<GameSummaryDto[]>([])
 const selectedGameId = ref('')
 const mode = ref<'spectator' | 'player'>('spectator')
@@ -27,6 +43,7 @@ const selectedShipId = ref(1)
 const threadIndex = ref(0)
 const commandLimit = ref(1000)
 const createMode = ref<'json' | 'dsl'>('json')
+const activePreset = ref<PresetKey>('standard')
 const newGameId = ref('')
 const rulesJson = ref(buildStandardMatchRulesJson(session.state.userId))
 const rulesEditedManually = ref(false)
@@ -43,11 +60,43 @@ const entities = ref<DecodedEntity[]>([])
 const eventLog = ref<string[]>([])
 const notice = ref<{ kind: 'error' | 'success'; text: string } | null>(null)
 const loadingGames = ref(false)
+const startingBots = ref(false)
 const showInlineGuide = ref(true)
+
+const activeActions = ref<DynamicActionSpec[]>(extractActionsFromRulesJson(rulesJson.value))
+const botController = new BotSimulationController()
+const botsActive = ref(false)
+const botsPaused = ref(false)
+const botSpeedMs = ref(500)
 
 const playerShips = computed(() =>
   entities.value.filter((entity) => entity.objectType.toLowerCase().includes('ship'))
 )
+
+const selectedShip = computed<DecodedEntity | null>(() => {
+  const byId = entities.value.find((e) => String(e.id) === String(selectedShipId.value))
+  if (byId) return byId
+  return playerShips.value[0] ?? null
+})
+
+const selectedShipAngleDeg = computed(() => {
+  const ship = selectedShip.value
+  if (!ship) return 0
+  return Math.round(((ship.angleNumerator / ship.angleDenominator) * 360) % 360)
+})
+
+const selectedShipFuelRatio = computed(() => {
+  const ship = selectedShip.value
+  if (!ship || ship.fuel === null) return 0
+  return Math.max(0, Math.min(100, ship.fuel))
+})
+
+const activeActionsSummary = computed(() => {
+  if (activeActions.value.length === 0) {
+    return 'В правилах матча не заданы действия'
+  }
+  return `Действия из правил матча: ${activeActions.value.map((a) => a.name).join(', ')}`
+})
 
 const connectionLabel = computed(() => {
   switch (connectionState.value) {
@@ -75,6 +124,33 @@ function formatGameStatus(status: string): string {
 function pushLog(message: string): void {
   const stamp = new Date().toLocaleTimeString('ru-RU')
   eventLog.value = [`[${stamp}] ${message}`, ...eventLog.value].slice(0, 60)
+}
+
+function applyPreset(preset: PresetKey): void {
+  activePreset.value = preset
+  rulesEditedManually.value = false
+  if (preset === 'no-weapons') {
+    rulesJson.value = buildNoWeaponsRulesJson(session.state.userId)
+  } else if (preset === 'low-fuel') {
+    rulesJson.value = buildLowFuelRulesJson(session.state.userId)
+  } else {
+    rulesJson.value = buildStandardMatchRulesJson(session.state.userId)
+  }
+}
+
+async function loadMatchActions(gameId: string, fallbackRulesJson?: string): Promise<DynamicActionSpec[]> {
+  try {
+    const replay = await getReplay(session.state.activeNodeUrl, gameId, session.state.token)
+    const extracted = extractActionsFromRulesJson(replay.initial_snapshot?.rules_config)
+    if (extracted.length > 0) {
+      activeActions.value = extracted
+      return extracted
+    }
+  } catch {
+  }
+  const fallback = extractActionsFromRulesJson(fallbackRulesJson ?? rulesJson.value)
+  activeActions.value = fallback
+  return fallback
 }
 
 const socketClient = new GameSocketClient({
@@ -138,13 +214,14 @@ async function refreshGames(): Promise<void> {
   }
 }
 
-function connectToSelectedGame(): void {
+function connectToSelectedGame(fallbackRulesJson?: string): void {
   if (!selectedGameId.value) {
     return
   }
   notice.value = null
   gameOver.value = false
   winner.value = null
+  void loadMatchActions(selectedGameId.value, fallbackRulesJson)
   socketClient.connect({
     baseUrl: session.state.activeNodeUrl,
     gameId: selectedGameId.value,
@@ -155,6 +232,137 @@ function connectToSelectedGame(): void {
 
 function disconnectSocket(): void {
   socketClient.disconnect()
+}
+
+function stopBots(): void {
+  botController.stop()
+  botsActive.value = false
+  botsPaused.value = false
+}
+
+function togglePauseBots(): void {
+  if (!botsActive.value) return
+  if (botsPaused.value) {
+    botController.resume()
+    botsPaused.value = false
+  } else {
+    botController.pause()
+    botsPaused.value = true
+  }
+}
+
+function updateBotSpeed(ms: number): void {
+  botSpeedMs.value = ms
+  botController.setIntervalMs(ms)
+}
+
+async function startBotVsBotMatch(): Promise<void> {
+  notice.value = null
+  startingBots.value = true
+  stopBots()
+  try {
+    const baseUrl = session.state.activeNodeUrl
+    const alpha = await ensureBotAccount(baseUrl, 'bot-alpha', 'BotAlpha!234')
+    const nova = await ensureBotAccount(baseUrl, 'bot-nova', 'BotNova!234')
+    const matchRules = buildBotBattleRulesJson(alpha.user_id, nova.user_id)
+    const created = await createGame(
+      baseUrl,
+      {
+        game_id: null,
+        rules_json: matchRules,
+        thread_index: Number(threadIndex.value),
+        command_limit: Number(commandLimit.value)
+      },
+      session.state.token ?? alpha.token
+    )
+    await refreshGames()
+    selectedGameId.value = created.game_id
+    mode.value = 'spectator'
+    const actions = extractActionsFromRulesJson(matchRules)
+    activeActions.value = actions
+    connectToSelectedGame(matchRules)
+    botController.start({
+      baseUrl,
+      gameId: created.game_id,
+      bots: [
+        { ownerId: alpha.user_id, token: alpha.token, label: 'bot-alpha' },
+        { ownerId: nova.user_id, token: nova.token, label: 'bot-nova' }
+      ],
+      availableActions: actions,
+      intervalMs: botSpeedMs.value,
+      onLog: pushLog,
+      onGameOver: () => {
+        botsActive.value = false
+        botsPaused.value = false
+      }
+    })
+    botsActive.value = true
+    botsPaused.value = false
+    notice.value = { kind: 'success', text: `Живой бой ботов запущен (${created.game_id})` }
+  } catch (err) {
+    notice.value = {
+      kind: 'error',
+      text: err instanceof Error ? err.message : 'Не удалось запустить бой ботов'
+    }
+  } finally {
+    startingBots.value = false
+  }
+}
+
+async function startPlayerVsBotMatch(): Promise<void> {
+  notice.value = null
+  startingBots.value = true
+  stopBots()
+  try {
+    const baseUrl = session.state.activeNodeUrl
+    const nova = await ensureBotAccount(baseUrl, 'bot-nova', 'BotNova!234')
+    const playerOwner = session.state.userId ?? session.state.username ?? 'player-1'
+    const matchRules =
+      activePreset.value === 'no-weapons'
+        ? buildNoWeaponsRulesJson(playerOwner, nova.user_id)
+        : activePreset.value === 'low-fuel'
+          ? buildLowFuelRulesJson(playerOwner, nova.user_id)
+          : buildStandardMatchRulesJson(playerOwner, nova.user_id)
+    const created = await createGame(
+      baseUrl,
+      {
+        game_id: null,
+        rules_json: matchRules,
+        thread_index: Number(threadIndex.value),
+        command_limit: Number(commandLimit.value)
+      },
+      session.state.token
+    )
+    await refreshGames()
+    selectedGameId.value = created.game_id
+    mode.value = 'player'
+    selectedShipId.value = 1
+    const actions = extractActionsFromRulesJson(matchRules)
+    activeActions.value = actions
+    connectToSelectedGame(matchRules)
+    botController.start({
+      baseUrl,
+      gameId: created.game_id,
+      bots: [{ ownerId: nova.user_id, token: nova.token, label: 'bot-nova' }],
+      availableActions: actions,
+      intervalMs: botSpeedMs.value,
+      onLog: pushLog,
+      onGameOver: () => {
+        botsActive.value = false
+        botsPaused.value = false
+      }
+    })
+    botsActive.value = true
+    botsPaused.value = false
+    notice.value = { kind: 'success', text: `Матч против бота запущен (${created.game_id})` }
+  } catch (err) {
+    notice.value = {
+      kind: 'error',
+      text: err instanceof Error ? err.message : 'Не удалось запустить матч против бота'
+    }
+  } finally {
+    startingBots.value = false
+  }
 }
 
 function sendPlayerCommand(commandType: PlayerCommandType): void {
@@ -185,13 +393,17 @@ function clearDemoSequence(): void {
 
 function runDemoSequence(): void {
   clearDemoSequence()
+  const allowed = new Set(activeActions.value.map((a) => a.commandType))
   const sequence: PlayerCommandType[] = [
     'Macro.Move',
     'Macro.Move',
     'Macro.Shoot',
     'Macro.Rotate',
     'Macro.Move'
-  ]
+  ].filter((cmd) => allowed.has(cmd))
+  if (sequence.length === 0) {
+    return
+  }
   let index = 0
   const tick = () => {
     if (index >= sequence.length || connectionState.value !== 'connected') {
@@ -220,14 +432,15 @@ function onKeyDown(event: KeyboardEvent): void {
       return
     }
   }
+  const hasAction = (cmd: string) => activeActions.value.some((a) => a.commandType === cmd)
   const key = event.key.toLowerCase()
-  if (key === 'w' || key === 'ц') {
+  if ((key === 'w' || key === 'ц') && hasAction('Macro.Move')) {
     event.preventDefault()
     sendPlayerCommand('Macro.Move')
-  } else if (key === 'r' || key === 'к') {
+  } else if ((key === 'r' || key === 'к') && hasAction('Macro.Rotate')) {
     event.preventDefault()
     sendPlayerCommand('Macro.Rotate')
-  } else if (event.code === 'Space' || event.key === ' ') {
+  } else if ((event.code === 'Space' || event.key === ' ') && hasAction('Macro.Shoot')) {
     event.preventDefault()
     sendPlayerCommand('Macro.Shoot')
   }
@@ -237,7 +450,9 @@ async function handleCreateGame(): Promise<void> {
   notice.value = null
   try {
     let created: GameSummaryDto
+    let creationRules: string | undefined
     if (createMode.value === 'json') {
+      creationRules = rulesJson.value
       created = await createGame(
         session.state.activeNodeUrl,
         {
@@ -263,7 +478,7 @@ async function handleCreateGame(): Promise<void> {
     }
     await refreshGames()
     selectedGameId.value = created.game_id
-    connectToSelectedGame()
+    connectToSelectedGame(creationRules)
   } catch (err) {
     notice.value = {
       kind: 'error',
@@ -274,9 +489,9 @@ async function handleCreateGame(): Promise<void> {
 
 watch(
   () => session.state.userId,
-  (userId) => {
+  () => {
     if (!rulesEditedManually.value) {
-      rulesJson.value = buildStandardMatchRulesJson(userId)
+      applyPreset(activePreset.value)
     }
   }
 )
@@ -306,6 +521,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearDemoSequence()
+  stopBots()
   window.removeEventListener('keydown', onKeyDown)
   socketClient.disconnect()
 })
@@ -315,11 +531,41 @@ onBeforeUnmount(() => {
   <div class="stack">
     <div v-if="notice" class="notice" :class="notice.kind">{{ notice.text }}</div>
 
+    <div class="quick-start-inline row-between">
+      <div class="row" style="flex-wrap: wrap; gap: 8px">
+        <button type="button" class="primary" :disabled="startingBots" @click="startBotVsBotMatch">
+          Живой бой ботов (смотреть)
+        </button>
+        <button type="button" :disabled="startingBots" @click="startPlayerVsBotMatch">
+          Играть против бота
+        </button>
+      </div>
+      <div v-if="botsActive" class="row" style="flex-wrap: wrap; gap: 6px">
+        <span class="badge" :class="botsPaused ? 'warn' : 'ok'">
+          {{ botsPaused ? 'Боты на паузе' : 'Боты активны' }}
+        </span>
+        <button type="button" class="sm" @click="togglePauseBots">
+          {{ botsPaused ? 'Продолжить' : 'Пауза' }}
+        </button>
+        <button type="button" class="sm danger" @click="stopBots">Стоп ботов</button>
+        <select
+          :value="botSpeedMs"
+          aria-label="Скорость ботов"
+          style="width: auto; padding: 4px 8px; font-size: 12px"
+          @change="updateBotSpeed(Number(($event.target as HTMLSelectElement).value))"
+        >
+          <option :value="900">Медленно</option>
+          <option :value="500">Нормально</option>
+          <option :value="250">Быстро</option>
+        </select>
+      </div>
+    </div>
+
     <div v-if="games.length === 0 && showInlineGuide" class="quick-start-inline row-between">
       <div class="stack-sm">
         <strong style="font-size: 13px">Активных матчей пока нет</strong>
         <span class="subtle" style="font-size: 12px">
-          Создайте матч справа из JSON-сценария или русского DSL, либо откройте демо-матч во вкладке «Реплеи».
+          Запустите живой бой ботов выше, создайте матч из JSON/DSL или откройте демо-матч во вкладке «Реплеи».
         </span>
       </div>
       <div class="row">
@@ -377,7 +623,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="primary"
                 :disabled="!selectedGameId"
-                @click="connectToSelectedGame"
+                @click="connectToSelectedGame()"
               >
                 Подключиться
               </button>
@@ -424,17 +670,19 @@ onBeforeUnmount(() => {
               </select>
               <input v-else id="ship-id" v-model.number="selectedShipId" type="number" min="1" />
             </div>
-            <div class="row">
-              <button type="button" class="primary" @click="sendPlayerCommand('Macro.Move')">
-                Движение
-              </button>
-              <button type="button" @click="sendPlayerCommand('Macro.Rotate')">
-                Поворот
-              </button>
-              <button type="button" class="danger" @click="sendPlayerCommand('Macro.Shoot')">
-                Выстрел
+            <div class="subtle" style="font-size: 12px">{{ activeActionsSummary }}</div>
+            <div class="row" style="flex-wrap: wrap">
+              <button
+                v-for="action in activeActions"
+                :key="action.commandType"
+                type="button"
+                :class="action.variant === 'primary' ? 'primary' : action.variant === 'danger' ? 'danger' : ''"
+                @click="sendPlayerCommand(action.commandType)"
+              >
+                {{ action.label }}<template v-if="action.hotkey"> ({{ action.hotkey }})</template>
               </button>
               <button
+                v-if="activeActions.length > 0"
                 type="button"
                 :disabled="connectionState !== 'connected'"
                 @click="runDemoSequence"
@@ -460,6 +708,33 @@ onBeforeUnmount(() => {
                 @click="createMode = 'dsl'"
               >
                 Русский DSL
+              </button>
+            </div>
+
+            <div v-if="createMode === 'json'" class="row" style="flex-wrap: wrap; gap: 6px">
+              <button
+                type="button"
+                class="sm"
+                :class="{ primary: activePreset === 'standard' }"
+                @click="applyPreset('standard')"
+              >
+                Стандартный бой
+              </button>
+              <button
+                type="button"
+                class="sm"
+                :class="{ primary: activePreset === 'no-weapons' }"
+                @click="applyPreset('no-weapons')"
+              >
+                Без оружия
+              </button>
+              <button
+                type="button"
+                class="sm"
+                :class="{ primary: activePreset === 'low-fuel' }"
+                @click="applyPreset('low-fuel')"
+              >
+                Мало топлива
               </button>
             </div>
 
@@ -515,6 +790,39 @@ onBeforeUnmount(() => {
             :selected-entity-id="selectedShipId"
             :theme="theme"
           />
+        </section>
+
+        <section v-if="selectedShip" class="panel stack-sm">
+          <div class="row-between">
+            <h2 style="margin: 0">Телеметрия корабля #{{ selectedShip.id }}</h2>
+            <span class="badge mono">({{ selectedShip.x }}, {{ selectedShip.y }}) · {{ selectedShipAngleDeg }}°</span>
+          </div>
+          <div class="row" style="flex-wrap: wrap; gap: 12px; align-items: center">
+            <div style="min-width: 140px; flex: 1">
+              <div class="row-between" style="font-size: 12px; margin-bottom: 4px">
+                <span class="muted">Топливо</span>
+                <span class="mono">{{ selectedShip.fuel ?? '—' }}</span>
+              </div>
+              <div style="height: 6px; border-radius: 999px; background: rgba(148, 163, 184, 0.25); overflow: hidden">
+                <div
+                  :style="{
+                    width: `${selectedShipFuelRatio}%`,
+                    height: '100%',
+                    background: selectedShipFuelRatio > 50 ? '#10b981' : selectedShipFuelRatio >= 20 ? '#f59e0b' : '#ef4444'
+                  }"
+                />
+              </div>
+            </div>
+            <div class="badge mono">Боезапас: {{ selectedShip.ammo ?? '—' }}</div>
+            <div class="badge mono">Скорость: {{ selectedShip.speed ?? '—' }}</div>
+            <span
+              v-for="(val, key) in selectedShip.extraProperties"
+              :key="key"
+              class="badge mono"
+            >
+              {{ key }}: {{ val }}
+            </span>
+          </div>
         </section>
 
         <section class="panel stack">
