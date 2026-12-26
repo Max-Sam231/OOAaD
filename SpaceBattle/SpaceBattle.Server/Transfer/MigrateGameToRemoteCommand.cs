@@ -44,6 +44,10 @@ namespace SpaceBattle.Server
                 _router,
                 _transport,
                 _serverScope);
+
+            _runtime.Connections.Publish(
+                _gameId,
+                CommandMessageFactory.EncodeGameMigrated(_gameId, _targetBaseUrl));
         }
     }
 }

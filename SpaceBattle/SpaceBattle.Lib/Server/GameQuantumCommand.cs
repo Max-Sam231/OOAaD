@@ -17,24 +17,7 @@ namespace SpaceBattle.Lib
 
         public void Execute()
         {
-            if (_state.IsDetached)
-            {
-                return;
-            }
-
-            _state.Start();
-
-            try
-            {
-                _game.Execute();
-            }
-            finally
-            {
-                if (!_state.IsIdle && !_state.IsDetached)
-                {
-                    _scheduler.MakeReady(this);
-                }
-            }
+            _state.ExecuteQuantum(_game, _scheduler, this);
         }
     }
 }

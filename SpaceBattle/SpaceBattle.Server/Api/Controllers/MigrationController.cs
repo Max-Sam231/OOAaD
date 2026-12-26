@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using SpaceBattle.Server.Api.Auth;
 
 namespace SpaceBattle.Server.Api.Controllers
 {
@@ -15,18 +16,29 @@ namespace SpaceBattle.Server.Api.Controllers
 
         [HttpPost("start")]
         public Task<IActionResult> Start() =>
-            ExecuteJsonPostAsync(body => TransferHttpRequestBuilder.ExecuteMigrateStart(body, _context.ExecuteMigrateStart));
+            ExecuteAdminJsonPostAsync(body => TransferHttpRequestBuilder.ExecuteMigrateStart(body, _context.ExecuteMigrateStart));
 
         [HttpPost("import")]
         public Task<IActionResult> Import() =>
-            ExecuteJsonPostAsync(body => TransferHttpRequestBuilder.ExecuteMigrateImport(body, _context.ServerScope));
+            ExecuteAdminJsonPostAsync(body => TransferHttpRequestBuilder.ExecuteMigrateImport(body, _context.ServerScope));
 
         [HttpPost("forward")]
         public Task<IActionResult> Forward() =>
-            ExecuteJsonPostAsync(body => TransferHttpRequestBuilder.ExecuteMigrateForward(body, _context.Router));
+            ExecuteAdminJsonPostAsync(body => TransferHttpRequestBuilder.ExecuteMigrateForward(body, _context.Router));
 
-        private async Task<IActionResult> ExecuteJsonPostAsync(Func<string, (int StatusCode, string Body)> handler)
+        [HttpPost("thread")]
+        public Task<IActionResult> MigrateThread() =>
+            ExecuteAdminJsonPostAsync(body => ControlApiRequestBuilder.ExecuteMigrateThread(body, _context.ExecuteMigrateThread));
+
+        private async Task<IActionResult> ExecuteAdminJsonPostAsync(Func<string, (int StatusCode, string Body)> handler)
         {
+            var validation = _context.AuthValidator.Validate(HttpContext.Request, UserRole.Admin);
+            if (!validation.IsAllowed)
+            {
+                Response.StatusCode = validation.StatusCode;
+                return Content(validation.ErrorBody, "application/json");
+            }
+
             var rawBody = await TransferHttpRequestBuilder.ReadRequestBodyAsync(Request.Body, HttpContext.RequestAborted);
             var result = handler(rawBody);
             Response.StatusCode = result.StatusCode;

@@ -4,11 +4,27 @@ namespace SpaceBattle.Server.Api
 {
     public sealed class WebSocketMessageLoop
     {
-        private readonly IGameRouter _router;
-        private readonly Func<bool> _isIngressPaused;
+        private readonly IWebSocketSessionState _sessionState;
         private readonly ICommandMessageDecoding _decoder;
         private readonly ChannelClientMessageSending _sender;
         private readonly int _maxMessageBytes;
+
+        public WebSocketMessageLoop(
+            IWebSocketSessionState sessionState,
+            ICommandMessageDecoding decoder,
+            ChannelClientMessageSending sender,
+            int maxMessageBytes)
+        {
+            ArgumentNullException.ThrowIfNull(sessionState);
+            ArgumentNullException.ThrowIfNull(decoder);
+            ArgumentNullException.ThrowIfNull(sender);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMessageBytes);
+
+            _sessionState = sessionState;
+            _decoder = decoder;
+            _sender = sender;
+            _maxMessageBytes = maxMessageBytes;
+        }
 
         public WebSocketMessageLoop(
             IGameRouter router,
@@ -16,18 +32,12 @@ namespace SpaceBattle.Server.Api
             ICommandMessageDecoding decoder,
             ChannelClientMessageSending sender,
             int maxMessageBytes)
+            : this(
+                WebSocketSessionFactory.CreatePlayerState(router, isIngressPaused, decoder, sender, null, null),
+                decoder,
+                sender,
+                maxMessageBytes)
         {
-            ArgumentNullException.ThrowIfNull(router);
-            ArgumentNullException.ThrowIfNull(isIngressPaused);
-            ArgumentNullException.ThrowIfNull(decoder);
-            ArgumentNullException.ThrowIfNull(sender);
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMessageBytes);
-
-            _router = router;
-            _isIngressPaused = isIngressPaused;
-            _decoder = decoder;
-            _sender = sender;
-            _maxMessageBytes = maxMessageBytes;
         }
 
         public async Task RunAsync(WebSocket socket, Action onDisconnected, CancellationToken ct)
@@ -166,27 +176,7 @@ namespace SpaceBattle.Server.Api
 
         private void HandlePayload(ReadOnlySpan<byte> payload)
         {
-            if (!_decoder.TryDecode(payload, out var message, out var errorCode))
-            {
-                _sender.TrySend(_decoder.EncodeError(errorCode, string.Empty, errorCode));
-                return;
-            }
-
-            if (_isIngressPaused())
-            {
-                _sender.TrySend(_decoder.EncodeError("busy", message.GameId, "ingress_paused"));
-                return;
-            }
-
-            var status = _router.Route(message);
-            if (status == MessageRoutingStatus.GameNotFound)
-            {
-                _sender.TrySend(_decoder.EncodeError("game_not_found", message.GameId, "game_not_found"));
-            }
-            else if (status == MessageRoutingStatus.QueueFull)
-            {
-                _sender.TrySend(_decoder.EncodeError("busy", message.GameId, "busy"));
-            }
+            _sessionState.HandleMessage(payload);
         }
 
         private async Task DrainOutboundAsync(WebSocket socket, CancellationToken ct)

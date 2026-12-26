@@ -7,12 +7,13 @@ namespace SpaceBattle.Server
 {
     public sealed class GameProxy : ICommand, ICommandReceiver
     {
+        private static readonly Action NoOp = static () => { };
+
         private readonly ConcurrentQueue<ICommand> _queue = new ConcurrentQueue<ICommand>();
         private readonly GameQuantumState _quantumState;
-        private readonly Action _onRetired;
-        private ITryCommandReceiver? _target;
-        private int _quarantineElapsed;
-        private int _retired;
+        private readonly object _stateLock = new object();
+        private IGameProxyState _state;
+        private Action _onRetired;
 
         public GameProxy(
             GameQuantumState quantumState,
@@ -23,11 +24,11 @@ namespace SpaceBattle.Server
             ArgumentNullException.ThrowIfNull(onRetired);
 
             _quantumState = quantumState;
-            Volatile.Write(ref _target, initialTarget);
+            _state = GameProxyStateFactory.CreateInitial(initialTarget);
             _onRetired = onRetired;
         }
 
-        public bool IsRetired => Volatile.Read(ref _retired) != 0;
+        public bool IsRetired => Volatile.Read(ref _state).IsRetired;
 
         public void Receive(ICommand command)
         {
@@ -40,12 +41,18 @@ namespace SpaceBattle.Server
         {
             ArgumentNullException.ThrowIfNull(target);
 
-            Volatile.Write(ref _target, target);
+            lock (_stateLock)
+            {
+                Volatile.Write(ref _state, _state.AttachTarget(target));
+            }
         }
 
         public void MarkQuarantineElapsed()
         {
-            Volatile.Write(ref _quarantineElapsed, 1);
+            lock (_stateLock)
+            {
+                Volatile.Write(ref _state, _state.MarkQuarantineElapsed());
+            }
         }
 
         public bool TryDequeueBuffered([MaybeNullWhen(false)] out ICommand command)
@@ -55,53 +62,32 @@ namespace SpaceBattle.Server
 
         public void Retire()
         {
-            if (Interlocked.Exchange(ref _retired, 1) == 0)
+            lock (_stateLock)
             {
-                _onRetired();
+                Volatile.Write(ref _state, _state.ToRetired());
             }
+
+            Interlocked.Exchange(ref _onRetired, NoOp)();
         }
 
         public void Execute()
         {
-            var target = Volatile.Read(ref _target);
-            if (target == null)
-            {
-                _quantumState.MarkIdle();
-                return;
-            }
+            Volatile.Read(ref _state).Execute(this);
+        }
 
-            while (_quantumState.CanContinue())
-            {
-                if (!_queue.TryPeek(out var head))
-                {
-                    _quantumState.MarkIdle();
-                    if (Volatile.Read(ref _quarantineElapsed) != 0)
-                    {
-                        Retire();
-                    }
+        internal void MarkQuantumIdle()
+        {
+            _quantumState.MarkIdle();
+        }
 
-                    return;
-                }
+        internal bool CanContinueQuantum()
+        {
+            return _quantumState.CanContinue();
+        }
 
-                bool accepted;
-                try
-                {
-                    accepted = target.TryReceive(head);
-                }
-                catch (Exception exception)
-                {
-                    _queue.TryDequeue(out _);
-                    Ioc.Resolve<ICommand>("Exception.Handle", head, exception).Execute();
-                    continue;
-                }
-
-                if (!accepted)
-                {
-                    return;
-                }
-
-                _queue.TryDequeue(out _);
-            }
+        internal bool TryPeekBuffered([MaybeNullWhen(false)] out ICommand command)
+        {
+            return _queue.TryPeek(out command);
         }
     }
 }

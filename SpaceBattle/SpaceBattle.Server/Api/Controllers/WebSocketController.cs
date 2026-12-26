@@ -16,7 +16,7 @@ namespace SpaceBattle.Server.Api.Controllers
         }
 
         [HttpGet]
-        public async Task Connect([FromQuery] string? gameId)
+        public async Task Connect([FromQuery] string? gameId, [FromQuery] string? mode = null)
         {
             if (!HttpContext.WebSockets.IsWebSocketRequest)
             {
@@ -24,27 +24,42 @@ namespace SpaceBattle.Server.Api.Controllers
                 return;
             }
 
+            var auth = _context.AuthValidator.Validate(HttpContext.Request);
+            if (!auth.IsAllowed)
+            {
+                HttpContext.Response.StatusCode = auth.StatusCode;
+                return;
+            }
+
+            var normalizedGameId = gameId ?? string.Empty;
+            if (!_sessionFactory.TryCreate(
+                mode,
+                normalizedGameId,
+                auth.Payload,
+                out var sender,
+                out var loop,
+                out var onConnected,
+                out var onDisconnected,
+                out var errorStatusCode))
+            {
+                HttpContext.Response.StatusCode = errorStatusCode;
+                return;
+            }
+
             var socket = await HttpContext.WebSockets.AcceptWebSocketAsync();
+            onConnected();
             try
             {
-                var (sender, loop) = _sessionFactory.Create();
-                var normalizedGameId = gameId ?? string.Empty;
                 var connectionId = Guid.NewGuid().ToString("N");
-                var hasGameId = !string.IsNullOrWhiteSpace(normalizedGameId);
-
-                if (hasGameId)
-                {
-                    _context.Connections.Subscribe(normalizedGameId, connectionId, sender);
-                }
+                var subscription = WebSocketSubscriptionPolicyFactory.ForGameId(normalizedGameId);
+                var detach = subscription.Attach(_context, normalizedGameId, connectionId, sender);
 
                 await loop.RunAsync(
                     socket,
                     () =>
                     {
-                        if (hasGameId)
-                        {
-                            _context.Connections.Unsubscribe(normalizedGameId, connectionId);
-                        }
+                        detach();
+                        onDisconnected();
                     },
                     HttpContext.RequestAborted);
             }
