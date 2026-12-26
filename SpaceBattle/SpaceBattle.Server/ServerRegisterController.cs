@@ -128,6 +128,7 @@ namespace SpaceBattle.Server
                         Register("Endpoint.GameBase.Initializer", _ => endpointGameBaseInitializer);
                         new RegisterIoCDependencyScopeHierarchy(rootScope, endpointGameBaseInitializer).Execute();
                         new RegisterIoCDependencyTransferableGame().Execute();
+                        new RegisterIoCDependencyReplay().Execute();
 
                         var runtime = Ioc.Resolve<ServerRuntimeState>("Server.Runtime.State");
                         runtime.Connections = serverConnections;
@@ -282,13 +283,14 @@ namespace SpaceBattle.Server
                                         return;
                                     }
 
-                                    Ioc.Resolve<TransferableGame>(
+                                    var createdGame = Ioc.Resolve<TransferableGame>(
                                         "Game.Create.Transferable",
                                         threads[threadIndex],
                                         commandLimit,
                                         "Custom",
                                         normalizedGameId,
                                         rulesJson);
+                                    Ioc.Resolve<ICommand>("Replay.Start", createdGame).Execute();
 
                                     result = (
                                         StatusCodes.Status201Created,
