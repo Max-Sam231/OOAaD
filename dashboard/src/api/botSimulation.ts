@@ -252,3 +252,93 @@ export class BotSimulationController {
     }
   }
 }
+
+export class TurnBasedBotClient {
+  private socket: GameSocketClient | null = null
+  private gameId = ''
+  private botUserId = ''
+  private aliveShips: DecodedEntity[] = []
+  private roundRobin = 0
+
+  connect(baseUrl: string, gameId: string, botUserId: string, token: string): void {
+    this.disconnect()
+    this.gameId = gameId
+    this.botUserId = botUserId
+    this.aliveShips = []
+    this.roundRobin = 0
+
+    const socket = new GameSocketClient({
+      onStateChange() {},
+      onFrame: (frame: ServerFrame) => {
+        if ('type' in frame) {
+          this.gameId = frame.game_id
+          return
+        }
+        if (frame.kind === 'state') {
+          this.aliveShips = decodeEntities(frame.objects).filter(
+            (entity) => entity.ownerId === this.botUserId && entity.isAlive
+          )
+        }
+      },
+      onMigrated: (_targetUrl, nextGameId) => {
+        this.gameId = nextGameId
+      },
+      onError() {}
+    })
+
+    this.socket = socket
+    socket.connect({
+      baseUrl,
+      gameId,
+      mode: 'player',
+      token
+    })
+  }
+
+  playOneTurn(
+    entities: DecodedEntity[],
+    step: number,
+    availableActions: DynamicActionSpec[]
+  ): boolean {
+    if (!this.socket || !this.gameId || availableActions.length === 0) {
+      return false
+    }
+
+    this.aliveShips = entities.filter(
+      (entity) =>
+        entity.isAlive &&
+        entity.ownerId === this.botUserId &&
+        entity.objectType.toLowerCase().includes('ship')
+    )
+    if (this.aliveShips.length === 0) {
+      return false
+    }
+
+    const ship = this.aliveShips[this.roundRobin % this.aliveShips.length]
+    this.roundRobin += 1
+
+    const actionType = pickBotAction(ship, entities, availableActions)
+    if (!actionType) {
+      return false
+    }
+
+    return this.socket.sendCommand({
+      id: `bot-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      type: actionType,
+      game_item_id: Number(ship.id),
+      game_id: this.gameId,
+      player_id: this.botUserId,
+      step
+    })
+  }
+
+  disconnect(): void {
+    const current = this.socket
+    this.socket = null
+    this.gameId = ''
+    this.botUserId = ''
+    this.aliveShips = []
+    this.roundRobin = 0
+    current?.disconnect()
+  }
+}

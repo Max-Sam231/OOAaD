@@ -269,7 +269,17 @@ function autoFit(): void {
   }
   const width = canvas.clientWidth || 640
   const height = canvas.clientHeight || 420
-  if (props.entities.length === 0) {
+  const ships = props.entities.filter((entity) => !isProjectile(entity.objectType))
+  const candidates = ships.length > 0 ? ships : props.entities
+  const bounded = candidates.filter(
+    (entity) =>
+      Number.isFinite(entity.x) &&
+      Number.isFinite(entity.y) &&
+      Math.abs(entity.x) <= 80 &&
+      Math.abs(entity.y) <= 80
+  )
+  const target = bounded.length > 0 ? bounded : []
+  if (target.length === 0) {
     zoom.value = Math.max(16, Math.min(width, height) / 22)
     panX.value = width / 2 - 10 * zoom.value
     panY.value = height / 2 - 10 * zoom.value
@@ -280,14 +290,14 @@ function autoFit(): void {
   let maxX = -Infinity
   let minY = Infinity
   let maxY = -Infinity
-  for (const entity of props.entities) {
+  for (const entity of target) {
     minX = Math.min(minX, entity.x)
     maxX = Math.max(maxX, entity.x)
     minY = Math.min(minY, entity.y)
     maxY = Math.max(maxY, entity.y)
   }
-  const spanX = Math.max(10, maxX - minX + 10)
-  const spanY = Math.max(10, maxY - minY + 10)
+  const spanX = Math.max(12, maxX - minX + 10)
+  const spanY = Math.max(12, maxY - minY + 10)
   const scale = Math.max(10, Math.min(48, Math.min(width / spanX, height / spanY)))
   zoom.value = scale
   const centerX = (minX + maxX) / 2

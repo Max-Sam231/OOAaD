@@ -3,54 +3,56 @@ import { ref } from 'vue'
 import { useSession } from './composables/useSession'
 import { useTheme } from './composables/useTheme'
 import type { UserRole } from './types/api'
-import ArenaTab from './components/ArenaTab.vue'
+import PlayTab from './components/PlayTab.vue'
+import MatchesTab from './components/MatchesTab.vue'
 import ReplayTab from './components/ReplayTab.vue'
 import ClusterTab from './components/ClusterTab.vue'
 import MetricsTab from './components/MetricsTab.vue'
 import AdminTab from './components/AdminTab.vue'
 
-type TabId = 'arena' | 'replays' | 'cluster' | 'metrics' | 'admin'
+type TabId = 'play' | 'matches' | 'replays' | 'cluster' | 'metrics' | 'admin'
 
 const tabs: { id: TabId; label: string }[] = [
-  { id: 'arena', label: 'Арена' },
+  { id: 'play', label: 'Игра' },
+  { id: 'matches', label: 'Матчи' },
   { id: 'replays', label: 'Реплеи' },
   { id: 'cluster', label: 'Кластер' },
   { id: 'metrics', label: 'Метрики' },
-  { id: 'admin', label: 'Администрирование' }
+  { id: 'admin', label: 'Доступ' }
 ]
 
 const guideSteps = [
   {
     num: '01',
-    title: 'Запустить кластер',
-    desc: 'Выполните ./scripts/start-cluster.sh и убедитесь во вкладке «Кластер», что node-1 онлайн.'
+    title: 'Войти в систему',
+    desc: 'Нажмите «Войти как admin» во вкладке «Игра» или зарегистрируйте игрока во вкладке «Доступ».'
   },
   {
     num: '02',
-    title: 'Выполнить вход',
-    desc: 'Войдите во вкладке «Администрирование» (admin / admin123) или зарегистрируйте игрока.'
+    title: 'Сыграть против бота',
+    desc: 'Во вкладке «Игра» выберите пресет и нажмите «Начать игру». Ходы идут строго по очереди с ботом.'
   },
   {
     num: '03',
-    title: 'Создать матч',
-    desc: 'Во вкладке «Арена» выберите готовый JSON-сценарий или русский DSL и нажмите «Создать и подключиться».'
+    title: 'Управление кораблём',
+    desc: 'На ваш ход доступны кнопки и клавиши W (движение), R (поворот) и Space (выстрел).'
   },
   {
     num: '04',
-    title: 'Управлять или наблюдать',
-    desc: 'Выберите режим «Игрок» (Движение / Поворот / Выстрел) или «Зритель» для живого наблюдения.'
+    title: 'Смотреть живые матчи',
+    desc: 'Во вкладке «Матчи» запускайте автономные бои 2v2 и подключайтесь к любому матчу как зритель.'
   },
   {
     num: '05',
-    title: 'Открыть реплей',
-    desc: 'Во вкладке «Реплеи» загрузите матч или демо-матч и при желании сделайте ветвление «Что если...».'
+    title: 'Разобрать реплей',
+    desc: 'Во вкладке «Реплеи» прокручивайте ходы матча и создавайте ветвления «Что если...».'
   }
 ]
 
-const activeTab = ref<TabId>('arena')
+const activeTab = ref<TabId>('play')
 const showGuide = ref(false)
 const replayTargetGameId = ref<string | null>(null)
-const arenaTargetGameId = ref<string | null>(null)
+const matchesTargetGameId = ref<string | null>(null)
 
 const session = useSession()
 const { theme, toggleTheme } = useTheme()
@@ -91,25 +93,20 @@ function handleOpenReplay(gameId: string): void {
   activeTab.value = 'replays'
 }
 
-function handleOpenArena(gameId: string): void {
-  arenaTargetGameId.value = gameId
-  activeTab.value = 'arena'
+function handleOpenMatches(gameId: string): void {
+  matchesTargetGameId.value = gameId
+  activeTab.value = 'matches'
 }
 </script>
 
 <template>
   <div class="app-shell">
     <header class="app-header">
-      <div class="brand-block">
-        <h1>SpaceBattle</h1>
-        <div class="header-subtitle mono">
-          {{ session.state.activeNodeUrl }} · резерв {{ session.state.secondaryNodeUrl }}
-        </div>
-      </div>
+      <h1>SpaceBattle</h1>
 
       <div class="header-meta">
         <button type="button" class="sm" @click="showGuide = !showGuide">
-          Как начать играть
+          Как играть
         </button>
         <button
           type="button"
@@ -129,9 +126,9 @@ function handleOpenArena(gameId: string): void {
       </div>
     </header>
 
-    <section v-if="showGuide" class="guide-drawer" aria-label="Как начать играть">
+    <section v-if="showGuide" class="guide-drawer" aria-label="Как играть">
       <div class="row-between">
-        <h2 style="margin: 0; font-size: 14px">Как начать играть</h2>
+        <h2 style="margin: 0; font-size: 14px">Как играть</h2>
         <button type="button" class="sm ghost" @click="showGuide = false">Закрыть</button>
       </div>
       <div class="guide-steps">
@@ -162,12 +159,16 @@ function handleOpenArena(gameId: string): void {
     </nav>
 
     <main>
-      <div v-show="activeTab === 'arena'" id="panel-arena" role="tabpanel" aria-labelledby="tab-arena">
-        <ArenaTab
-          :focus-game-id="arenaTargetGameId"
-          @open-replay="handleOpenReplay"
-          @open-guide="showGuide = true"
-        />
+      <div v-show="activeTab === 'play'" id="panel-play" role="tabpanel" aria-labelledby="tab-play">
+        <PlayTab @open-replay="handleOpenReplay" />
+      </div>
+      <div
+        v-show="activeTab === 'matches'"
+        id="panel-matches"
+        role="tabpanel"
+        aria-labelledby="tab-matches"
+      >
+        <MatchesTab :focus-game-id="matchesTargetGameId" @open-replay="handleOpenReplay" />
       </div>
       <div
         v-show="activeTab === 'replays'"
@@ -175,7 +176,7 @@ function handleOpenArena(gameId: string): void {
         role="tabpanel"
         aria-labelledby="tab-replays"
       >
-        <ReplayTab :initial-game-id="replayTargetGameId" @open-arena="handleOpenArena" />
+        <ReplayTab :initial-game-id="replayTargetGameId" @open-arena="handleOpenMatches" />
       </div>
       <div
         v-show="activeTab === 'cluster'"
