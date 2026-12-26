@@ -13,6 +13,8 @@ namespace SpaceBattle.Server.Api
 
         public int Count => _values.Count;
 
+        public IEnumerable<KeyValuePair<string, object>> Entries => _values;
+
         public bool Contains(string key)
         {
             ArgumentNullException.ThrowIfNull(key);

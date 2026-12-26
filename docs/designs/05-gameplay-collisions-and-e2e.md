@@ -1,7 +1,7 @@
 # Спецификация `05`: Матрица коллизий, секторный детектор, минимальный OCP-геймплей и сквозные E2E-тесты с Proxy-агентами
 
 > **Статус:** Zero-Decision Delta Spec (Integration — Все 3 участника команды)  
-> **Связанные решения:** [`D-010`, `D-015`, `D-016`, `D-017`, `D-018`, `D-019`, `D-020`](../DECISIONS.md) (поверх сведённого `origin/*` `D-001..D-009` и спецификаций `01..04`)  
+> **Связанные решения:** [`D-010`, `D-015`, `D-016`, `D-017`, `D-018`, `D-019`, `D-020`, `D-023`, `D-024`, `D-025`, `D-026`](../DECISIONS.md) (поверх сведённого `origin/*` `D-001..D-009` и спецификаций `01..04`)  
 > **Зависимости (DAG):** `01-reconciliation-and-value-types.md`, `02-rules-and-scope-hot-reload.md`, `03-server-endpoint-routing-and-step.md`, `04-game-proxy-2proc-migration-and-snapshot.md`  
 > **Обязательные инварианты:** [`INV-1..INV-9`](../../.agents/rules/ooand-invariants.md), правила [`docs/ARCHITECTURE.md §5`](../ARCHITECTURE.md)
 
@@ -36,7 +36,7 @@
 ```mermaid
 flowchart TD
     subgraph L2A["Level 2A: serverScope (host)"]
-        Host["ServerBootstrap: /health, /ws, /admin/shutdown, /admin/hot-reload, /migrate/*"]
+        Host["ServerRegisterController + Api/Controllers: /health, /ws, /admin/shutdown, /admin/hot-reload, /migrate/*"]
     end
 
     subgraph L2B["Level 2B: GameBaseScope_vN (read-only)"]
@@ -109,13 +109,16 @@ flowchart TD
    - **`EntitySpawnFactory` (`Factory`):**
      - `Create(string entityType, string ownerId, Vector position, Angle angle, int speed)` — берёт `id` из `"Game.EntityId.Generator"`, вызывает `Ioc.Resolve<IDictionary<string, object>>("Game.Entity.Template.Resolve", entityType)` (базовые свойства шаблона из `game-rules.json` `"templates"`, если задан, иначе пустой словарь), поверх записывает `ObjectId`, `ObjectType = entityType`, `OwnerId`, `Position`, `Angle`, а `Speed` и `IsAlive = true` записывает только если они не заданы явно в шаблоне (`D-020`: стационарная `"Mine"` с `"Speed": 0` в шаблоне не получает фантомную скорость от `spawner.ProjectileSpeed`!), оборачивает через `"Game.Item.Create"` (`TransactionalGameItem`) и записывает в `"Game.Repository.Writable"`. Никакого хардкода под `"Torpedo"` — любая сущность (`"Torpedo"`, `"Rocket"`, `"Mine"`) спавнится тем же кодом!
      - `CreateLaunchCommand(int entityId)` — переиспользует нетронутый `ShootCommand` (`INV-3`) через outbox `"Game.Command.Receiver"` (Spec `04`): на 1-м тике (после `Commit`!) проверяет коллизию в точке спавна (`UpdateSector` + `CheckSectorCollisions`). Далее читает свойство `"TickAction"` у сущности (по умолчанию `"Macro.ProjectileTick"`, зарегистрированный в L2B как `[Commands.Move, Commands.UpdateSector, Commands.CheckSectorCollisions]` либо определённый в `game-rules.json` `"actions"`): если `tickAction == "Commands.Empty"` (например, стационарная `"Mine"`) или сущность погибла в точке спавна (`!grid.Contains(entityId)`), повторяемый тик не запускается; иначе регистрирует `bridge` с `ActionType = tickAction` в `IActiveActionTracking` (`"Game.Actions.Registry"`, Spec `04`) и ставит повторяемый `bridge` в `"Game.Command.Receiver"` (при исключении снимает `bridgeId` из `ActiveActionRegistry` перед пробросом) — тем самым при 2-процессной миграции `Game.Restore` однозначно пересоздаёт тик сущности по `ActiveActionDescriptor.ActionType`! При откате `InTransactionCommand` `ISectorGrid` и `ActiveActionRegistry` не затрагиваются.
-4. **Длительные повторяемые действия и управление свойствами по WebSocket (`"Commands.Actions.Start"`, `"Commands.Actions.Stop"`, `"Commands.Properties.Set"`, `D-020`):**
-   - `StartActionCommand(int objectId, object targetItem, CommandArguments args)` (через `"Commands.Actions.Start"`, 0 `IDictionary<string, object>` в `*Command.cs` — `objectId` извлекается в инфра-регистраторе `RegisterIoCDependencyCombatCommands`): извлекает `action = args.Get<string>("action")` (и опционально `property_key`), создаёт `ICommandInjecting` (`"Commands.CommandInjectable"`, `Bridge`), инжектирует повторяемый делегат (выполняет `Ioc.Resolve<ICommand>(action, targetItem)` и повторно ставит `bridge` в `"Game.Command.Receiver"`; при исключении снимает `bridgeId` из `"Game.Actions.Registry"` перед пробросом), регистрирует `ActiveActionDescriptor` в `"Game.Actions.Registry"` и отправляет `bridge` в `"Game.Command.Receiver"`.
+4. **Длительные повторяемые действия и управление свойствами по WebSocket (`"Commands.Actions.Start"`, `"Commands.Actions.Stop"`, `"Commands.Properties.Set"`, `D-020`, `D-024`, `D-026`):**
+   - **Размещение по границе `D-024`:** поскольку `CommandArguments` перенесён в `SpaceBattle.Server.Api`, а `SpaceBattle.Lib` не имеет ссылки на `SpaceBattle.Server`, `StartActionCommand`, `StopActionCommand` и их регистратор `RegisterIoCDependencyGameControlCommands` размещаются в `SpaceBattle.Server/Api/{Messaging,Registration}/` (нулевая зависимость `SpaceBattle.Lib -> SpaceBattle.Server`).
+   - `StartActionCommand(int objectId, object targetItem, CommandArguments args)` (через `"Commands.Actions.Start"`, 0 `IDictionary<string, object>` в `*Command.cs` — `objectId` извлекается в инфра-регистраторе `RegisterIoCDependencyGameControlCommands`): извлекает `action = args.Get<string>("action")` (и опционально `property_key`), создаёт `ICommandInjecting` (`"Commands.CommandInjectable"`, `Bridge`), инжектирует повторяемый делегат (выполняет `Ioc.Resolve<ICommand>(action, targetItem)` и повторно ставит `bridge` в `"Game.Command.Receiver"`; при исключении снимает `bridgeId` из `"Game.Actions.Registry"` перед пробросом), регистрирует `ActiveActionDescriptor` в `"Game.Actions.Registry"` и отправляет `bridge` в `"Game.Command.Receiver"`.
    - `StopActionCommand(int objectId, CommandArguments args)` (через `"Commands.Actions.Stop"`, 0 `IDictionary<string, object>`): если передан `property_key`, вызывает `registry.Drain(objectId, propertyKey)`, иначе `registry.Drain(objectId)` — и за $O(1)$ подменяет каждый найденный `ICommandInjecting` на `"Commands.Empty"`.
-   - `"Commands.Properties.Set"` `(object item, CommandArguments args)`: применяет пары `(key, value)` из `CommandArguments` к объекту через инфра-делегат `RegisterIoCDependencyCombatCommands` (внутри `InTransactionCommand` / `TransactionalGameItem`), позволяя клиенту по WebSocket менять `Speed`, `AngularVelocity`, `ProjectileType` и любые пользовательские свойства без написания новых C#-классов.
-5. **Настраиваемая Read Model завершения матча (`MatchState`, `D-019`, `D-020`):**
-   - **`MatchState`** (plain `sealed class` в `GameScope` под единым ключом `"Game.Match.State"`): хранит `IReadOnlyCollection<string> Players` (дополняется при `"Game.State.Reindex"` из непустых уникальных `OwnerId` без потери уже выбывших игроков при `Game.Restore`), `bool IsGameOver`, `string? WinnerPlayerId`, метод `IReadOnlyDictionary<string, int> CountAliveTargets(IReadOnlyGameObjectRepository repo, IGameObjectIdSource idSource)` — **разрешает `Ioc.Resolve<string>("Game.Victory.TargetType")` на момент вызова** (устраняет Catch-22 порядка инициализации с `RegisterGameRulesCommand`!), считает живые объекты с `ObjectType == targetType`, `IsAlive == true` по игрокам, и `void Finish(string? winnerPlayerId)`.
-   - **`CheckGameOverCommand`:** при `IsGameOver` — `return`; считает игроков с `aliveTargets > 0`; если `> 1` — `return`; иначе вызывает `state.Finish(winner)`, `"Game.Events.PublishGameOver"`(`winner`), `"Game.Finish"`. Переопределяется в `IoC` плагином по OCP (`INV-3`, `D-020`) для альтернативных условий победы (очки, захват, таймер).
+   - `"Commands.Properties.Set"` `(object item, CommandArguments args)`: применяет пары `(key, value)` из `CommandArguments` к объекту через инфра-делегат `RegisterIoCDependencyGameControlCommands` (внутри `InTransactionCommand` / `TransactionalGameItem`), позволяя клиенту по WebSocket менять `Speed`, `AngularVelocity`, `ProjectileType` и любые пользовательские свойства без написания новых C#-классов.
+5. **Настраиваемая Read Model завершения матча и GoF `State` жизненного цикла (`MatchState`, `IMatchLifecycleState`, `D-019`, `D-020`, `D-026`, `ПЗ_7`):**
+   - **`IMatchLifecycleState`** (`SpaceBattle.Lib/Gameplay/`): `bool IsGameOver { get; }`, `IMatchLifecycleState Next();` (паттерн GoF `State` без параметров в `Next()`, строго по лекции `ПЗ_7_паттерн_state.md`).
+   - **`RunningMatchLifecycleState`** (`IsGameOver => false`, `Next() => _finished`) и **`FinishedMatchLifecycleState`** (`IsGameOver => true`, `Next() => this`).
+   - **`MatchState`** (plain `sealed class` в `GameScope` под единым ключом `"Game.Match.State"`): хранит `IMatchLifecycleState Lifecycle`, `IReadOnlyCollection<string> Players` (дополняется при `"Game.State.Reindex"` из непустых уникальных `OwnerId` без потери уже выбывших игроков при `Game.Restore`), `bool IsGameOver => _lifecycle.IsGameOver`, `string? WinnerPlayerId`, метод `IReadOnlyDictionary<string, int> CountAliveTargets(IReadOnlyGameObjectRepository repo, IGameObjectIdSource idSource)` — **разрешает `Ioc.Resolve<string>("Game.Victory.TargetType")` на момент вызова** (устраняет Catch-22 порядка инициализации с `RegisterGameRulesCommand`!), считает живые объекты с `ObjectType == targetType`, `IsAlive == true` по игрокам, и `void Finish(string? winnerPlayerId)` (переводит `_lifecycle = _lifecycle.Next()`).
+   - **`CheckGameOverCommand`:** делегирует проверку завершения в `MatchState.TryComplete(...)` / текущему `IMatchLifecycleState` (0 `if (IsGameOver)` в самой команде!); при `<= 1` живом игроке вызывает `state.Finish(winner)`, `"Game.Events.PublishGameOver"`(`winner`), `"Game.Finish"`. Переопределяется в `IoC` плагином по OCP (`INV-3`, `D-020`) для альтернативных условий победы (очки, захват, таймер).
 
 ### 2.6. Каталог `IoC`-ключей Spec `05`
 
@@ -128,7 +131,8 @@ flowchart TD
 | **L2B** | `"Commands.CheckFuel"` / `"Commands.BurnFuel"` | `(item)` | `ICommand` (оба над `IFuelBurningObject`) | `RegisterIoCDependencyFuelCommands` |
 | **L2B** | `"Commands.CheckAmmo"` / `"Commands.ConsumeAmmo"` | `(item)` | `ICommand` (оба над `IAmmoConsumingObject`) | `RegisterIoCDependencyCombatCommands` |
 | **L2B** | `"Commands.SpawnEntity"` / `"Commands.Destroy"` / `"Commands.DestroyById"` / `"Commands.CheckGameOver"` | `(item)` / `(id)` / — | `ICommand` | `RegisterIoCDependencyCombatCommands` |
-| **L2B** | `"Macro.ProjectileTick"` / `"Commands.Actions.{Start,Stop}"` / `"Commands.Properties.Set"` | `(item)` / `(item, args)` | `ICommand` (тиковый дефолт снаряда, запуск/остановка длительных `Bridge`-действий и изменение свойств по WebSocket) | `RegisterIoCDependencyCombatCommands` |
+| **L2B** | `"Macro.ProjectileTick"` | `(item)` | `ICommand` (тиковый дефолт снаряда) | `RegisterIoCDependencyCombatCommands` (`SpaceBattle.Lib`) |
+| **L2B** | `"Commands.Actions.{Start,Stop}"` / `"Commands.Properties.Set"` | `(item, args)` | `ICommand` (запуск/остановка длительных `Bridge`-действий и изменение свойств по WebSocket через `CommandArguments`) | `RegisterIoCDependencyGameControlCommands` (`SpaceBattle.Server/Api/`) |
 | **L2B** | `"Game.Entity.Create"` / `"Game.Entity.Launch"` / `"Game.Actions.StopByObject"` | `(type, owner, pos, angle, speed)` / `(id)` | `int` / `ICommand` | `RegisterIoCDependencyCombatCommands` |
 | **L2B** | `"Adapters.<I>"` + `"<I.FullName>.<Prop>[.Set]"` | `(item[, val])` | Адаптеры для 5 новых `-ing` интерфейсов + `ICollidingObject` + `IShootingObject` | `RegisterIoCDependency{SectorCollisions,FuelCommands,CombatCommands}` |
 | **L4** | `"Game.SectorGrid"` / `"Game.EntityId.Generator"` / `"Game.Match.State"` | — | `ISectorGrid` / `IEntityIdGenerating` / `MatchState` | `RegisterIoCDependencyGameState` |
@@ -229,8 +233,8 @@ flowchart TD
 | Файл (`SpaceBattle/...`) | Действие | Контракт изменений |
 | :--- | :---: | :--- |
 | `SpaceBattle.Lib/SpaceBattle.Lib.csproj` | `Modify` | Добавить `<None Include="..\Tools\collision_matrix.csv" Link="Tools\collision_matrix.csv" CopyToOutputDirectory="PreserveNewest" />`. |
-| `SpaceBattle.Server/ServerBootstrap.cs` | `Modify` | Подключить в L2A `serverScope`: `RegisterIoCDependencyScopeHierarchy` (Spec `02`) и привязку `"Server.Admin.HotReload"` → `"Scopes.HotReload"`; в `baseInitializer` (L2B `GameBaseScope_vN`): `RegisterIoCDependencyCollisionMatrix`, `RegisterIoCDependencySectorCollisions`, `RegisterIoCDependencyCollisionOutcomes`, `RegisterIoCDependencyFuelCommands`, `RegisterIoCDependencyCombatCommands`; при создании `GameScope` (L4): `RegisterIoCDependencyGameState`. |
-| `SpaceBattle.Lib/Transfer/RegisterIoCDependencyTransferableGame.cs` | `Modify` | В `Game.Restore` после восстановления сущностей вызывать `"Game.State.Reindex"` с `snapshot.NextEntityId`. |
+| `SpaceBattle.Server/ServerRegisterController.cs` | `Modify` | Внутри `endpointGameBaseInitializer` (L2B `GameBaseScope_vN`) подключить: `RegisterIoCDependencyCollisionMatrix`, `RegisterIoCDependencySectorCollisions`, `RegisterIoCDependencyCollisionOutcomes`, `RegisterIoCDependencyFuelCommands`, `RegisterIoCDependencyCombatCommands`, `RegisterIoCDependencyGameControlCommands` (`D-023`, `D-026`). |
+| `SpaceBattle.Server/Transfer/RegisterIoCDependencyTransferableGame.cs` | `Modify` | В `CreateInternal` (L4 `GameScope`, сразу после `Register("Game.Actions.Registry", ...)` и перед `Game.Rules.Apply`) вызвать `new RegisterIoCDependencyGameState().Execute()`. Вызов `"Game.State.Reindex"` уже присутствует в `RegisterGameRulesCommand.cs:75` и `RegisterIoCDependencyTransferableGame.cs:289` (`D-025`, `D-026`). |
 
 #### B. 5 плоских `-ing` интерфейсов (`Create` — `SpaceBattle.Lib/Interfaces/`)
 | Файл | Точная сигнатура |
@@ -267,12 +271,22 @@ flowchart TD
 | `Gameplay/DestroyObjectCommand.cs` | `sealed class : ICommand` | Ctor `(IDestroyingObject)`: ранний `return` при `!IsAlive`; иначе `IsAlive = false`, `"Game.Actions.StopByObject"`, `SectorGrid.RemoveObject`, `Repository.Remove`. |
 | `Gameplay/IEntityIdGenerating.cs` | Interface (`-ing`) | `NextId()`, `PeekNextId()`, `SyncMinNextId(int)`. |
 | `Gameplay/EntityIdGenerator.cs` | `sealed class` | Монотонный генератор ID (`initialNextId >= 1`). |
-| `Gameplay/MatchState.cs` | `sealed class` | Простая Read Model: `TargetObjectType` (из `"Game.Victory.TargetType"`), `Players` (с сохранением выбывших), `IsGameOver`, `WinnerPlayerId`, `CountAliveTargets(repo, idSource)`, `Finish(winner)`. |
-| `Gameplay/CheckGameOverCommand.cs` | `sealed class : ICommand` | Ctor `(MatchState)`: при `<= 1` живом игроке вызывает `Finish`, `"Game.Events.PublishGameOver"`, `"Game.Finish"`. |
+| `Gameplay/IMatchLifecycleState.cs` | Interface (`State`) | `bool IsGameOver { get; }`, `IMatchLifecycleState Next();` (`D-026`, `ПЗ_7`). |
+| `Gameplay/RunningMatchLifecycleState.cs` | `sealed class : IMatchLifecycleState` | `IsGameOver => false`, `Next() => _finished`. |
+| `Gameplay/FinishedMatchLifecycleState.cs` | `sealed class : IMatchLifecycleState` | `IsGameOver => true`, `Next() => this`. |
+| `Gameplay/MatchState.cs` | `sealed class` | Простая Read Model: `Lifecycle` (`IMatchLifecycleState`), `TargetObjectType` (из `"Game.Victory.TargetType"`), `Players` (с сохранением выбывших), `IsGameOver`, `WinnerPlayerId`, `CountAliveTargets(repo, idSource)`, `Finish(winner)`. |
+| `Gameplay/CheckGameOverCommand.cs` | `sealed class : ICommand` | Ctor `(MatchState)`: без `if (IsGameOver)`, при `<= 1` живом игроке вызывает `Finish`, `"Game.Events.PublishGameOver"`, `"Game.Finish"`. |
 | `Gameplay/EntitySpawnFactory.cs` | `sealed class` (`Factory`) | Универсальный `Create(entityType, ownerId, pos, angle, speed)` (через `"Game.Entity.Template.Resolve"`) и `CreateLaunchCommand(entityId)` через `ShootCommand`, свойство `"TickAction"` / `"Macro.ProjectileTick"` и outbox `"Game.Command.Receiver"` (поддержка стационарных сущностей при `"Commands.Empty"`). |
 | `Gameplay/RegisterIoCDependencyFuelCommands.cs` | `Register` | Адаптер `IFuelBurningObject`, `"Commands.CheckFuel"`, `"Commands.BurnFuel"`. |
-| `Gameplay/RegisterIoCDependencyCombatCommands.cs` | `Register` | Кодек `bool`, адаптеры `IAmmoConsumingObject`, `IEntitySpawningObject`, `IDestroyingObject`, `IShootingObject`, команды `CheckAmmo`, `ConsumeAmmo`, `SpawnEntity`, `Destroy`, `DestroyById`, `CheckGameOver`, `"Macro.ProjectileTick"`, `"Commands.Actions.{Start,Stop}"` (0 `IDictionary` в `*Command.cs`), `"Commands.Properties.Set"`, стратегии `Game.Entity.{Create,Launch}`, `Game.Actions.StopByObject`. |
+| `Gameplay/RegisterIoCDependencyCombatCommands.cs` | `Register` | Кодек `bool`, адаптеры `IAmmoConsumingObject`, `IEntitySpawningObject`, `IDestroyingObject`, `IShootingObject`, команды `CheckAmmo`, `ConsumeAmmo`, `SpawnEntity`, `Destroy`, `DestroyById`, `CheckGameOver`, `"Macro.ProjectileTick"`, стратегии `Game.Entity.{Create,Launch}`, `Game.Actions.StopByObject`. |
 | `Gameplay/RegisterIoCDependencyGameState.cs` | `Register` | Регистрирует в `GameScope` `"Game.SectorGrid"` (с `transactions.RegisterParticipant(grid)`), `"Game.EntityId.Generator"`, `"Game.Match.State"`, `"Game.Combat.SpawnOffset"`, `"Game.Events.PublishGameOver"`, `"Game.Finish"`, `"Game.State.Reindex"` (вызывает `grid.Clear()`, индексирует живые сущности и дополняет `MatchState.Players` непустыми `OwnerId` без сброса). |
+
+#### D.1. Серверные команды управления с `CommandArguments` (`Create` — `SpaceBattle.Server/Api/`, `D-024`, `D-026`)
+| Файл (`SpaceBattle/SpaceBattle.Server/Api/...`) | Тип / Маркер | Контракт |
+| :--- | :--- | :--- |
+| `Messaging/StartActionCommand.cs` | `sealed class : ICommand` | Ctor `(int objectId, object targetItem, CommandArguments args)`: запускает повторяемый `Bridge` с регистрацией в `ActiveActionRegistry` и откатом регистрации при исключении (0 `IDictionary`). |
+| `Messaging/StopActionCommand.cs` | `sealed class : ICommand` | Ctor `(int objectId, CommandArguments args)`: $O(1)$ `Drain(objectId[, propertyKey])` и подмена `ICommandInjecting` на `"Commands.Empty"`. |
+| `Registration/RegisterIoCDependencyGameControlCommands.cs` | `Register` | Регистрирует в L2B `"Commands.Actions.Start"`, `"Commands.Actions.Stop"`, `"Commands.Properties.Set"`. |
 
 #### E. Тесты и 3-уровневый E2E (`Create` — `SpaceBattle.Tests/`)
 | Файл | Обязательные кейсы (100% Line & Branch) |
@@ -290,6 +304,11 @@ flowchart TD
 | `E2E/ConcurrencyMigrationAndHotReloadE2ETests.cs` | Слой 3: межпоточная миграция (`GameProxy`), 2-серверная HTTP-миграция (`/migrate/start`) с доигрыванием до победы, hot-reload Roslyn `.dll` плагина через `POST /admin/hot-reload`. |
 
 ---
+
+### 3.1.1. Политика `if` (`ПЗ_7`, `D-029`)
+- Доменные команды и жизненный цикл матча не используют state-`if` (`MatchState` работает через `IMatchLifecycleState`, коллизии — через IoC-ключ `Game.Collision.Handle.<A>.<B>`).
+- Допустимы только: (a) валидаторы-предусловия как отдельные команды в `MacroCommand` (`CheckFuelCommand`, `CheckAmmoCommand` — одобрено в `ПЗ_7:46`), (b) валидация внешних данных на границе (`CollisionMatrixFactory.Load`), (c) вызовы BCL `Try*`/`Contains` для защиты от зомби-коллизий.
+- `code-reviewer-qa` проверяет дифф на отсутствие лишних `if` перед выдачей `VERDICT: CLEAN`.
 
 ### 3.2. Команды верификации
 ```bash

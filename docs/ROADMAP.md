@@ -1,6 +1,6 @@
-# Дорожная карта SpaceBattle Server (5 дельта-спецификаций)
+# Дорожная карта SpaceBattle Server (7 спецификаций)
 
-> База: `121` `.cs` файл на `origin/*` (Fork A + Fork B @ 100%/100%) + дельта `~55–75` файлов (`D-010..D-019`). Архитектура и ловушки: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md).
+> База: `121` `.cs` файл на `origin/*` (Fork A + Fork B @ 100%/100%) + дельта `01–05` (`D-010..D-026`) + платформенный слой `06` (`D-027`) + Vue 3 UI `07` (`D-028`). Архитектура и ловушки: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## 1. Граф зависимостей спецификаций (DAG)
 
@@ -11,6 +11,8 @@ flowchart LR
     S3["03-server-endpoint-routing-and-step.md (Track B)"]
     S4["04-game-proxy-2proc-migration-and-snapshot.md (Track C)"]
     S5["05-gameplay-collisions-and-e2e.md (Integration)"]
+    S6["06-auth-spectator-and-control-api.md (Auth + Spectator + Control API)"]
+    S7["07-vue-dashboard-and-cluster.md (Vue 3 UI + Cluster Script)"]
 
     S1 --> S2
     S1 --> S3
@@ -18,6 +20,9 @@ flowchart LR
     S2 --> S5
     S3 --> S5
     S4 --> S5
+    S5 --> S6
+    S6 --> S6B["06b-state-if-refactoring.md (State/if Audit)"]
+    S6 --> S7
 ```
 
 ## 2. Матрица распараллеливания команды (0 пересечений файлов)
@@ -28,7 +33,10 @@ flowchart LR
 | **`02-rules-and-scope-hot-reload.md`** | **Track A** (Иван) | `SpaceBattle.Lib/{Rules,Scopes}/`: `game-rules.json`, детерминированный Кан `"A before B"` + кросс-экшн циклы, 4-уровневое дерево скоупов, `ProxyScopeFactory`, `ScopeParentHolder` (`Volatile`), `HotReloadGameBaseScopeCommand`, scoped `"Adapters.Assemblies"`, `ALC` плагины. | 2 файла правил дают разное поведение `Macro.Move`; hot-reload `.dll` переключает живые игры без рестарта и локов (`depth = 4`). |
 | **`03-server-endpoint-routing-and-step.md`** | **Track B** (Дмитрий) | `SpaceBattle.Server/` + `SpaceBattle.Lib/Endpoint/`: тонкий `Program.Main` → `ServerBootstrap`, Kestrel WebSocket, $O(1)$ хеш-роутер (`IGameRouter`), полиморфная доставка поверх `IGameReceiverTable` и `CommandDescription` (из Spec `01`), `"Game.Step.Validate"`, `"Server.Ingress.Paused"`, outbound `Channel`, `/admin/shutdown` + `/admin/hot-reload`, 2 бенчмарка. | Loopback WebSocket и in-process бенчмарки дают $\ge 20\text{–}50\text{k}$ msg/s; `FakeWebSocket` + `Program.Main` 100%/100%. |
 | **`04-game-proxy-2proc-migration-and-snapshot.md`** | **Track C** (Максим) | `SpaceBattle.Lib/{Transfer,Transactions}/`: `ITryCommandReceiver`, deadlock-free `GameProxy : ICommand, ICommandReceiver`, Stop-and-Serialize HTTP `/migrate/{start,import,forward}`, `"Game.Transfer.Quarantine"` (`2*T`), quiesced `ServerSnapshot`, фикс `"Game.Item.Create"` + tombstones + `TransactionalGameObjectRepository`/outbox + zero-alloc `TryGetValue`. | 2-процессная миграция без потери in-flight команд и deadlock; `ServerSnapshot` `shutdown & restore`; 2PC откатывает спавн и `Remove`. |
-| **`05-gameplay-collisions-and-e2e.md`** | **Integration** (Все 3) | `SpaceBattle.Lib/{Collisions,Gameplay}/` + `SpaceBattle.Tests/E2E/`: загрузчик `collision_matrix.csv` + сектора, `IFuelBurningObject` (`CheckFuel`/`BurnFuel`), IoC `Destroy` + Victory Read Model, `ScriptedProxyAgent` (in-process + 1 loopback WS). | 0 правок старых команд (`INV-3`); E2E «Игрок 1 молчит → Игрок 2 уничтожает все корабли → победа» зелёный на 100%/100%. |
+| **`05-gameplay-collisions-and-e2e.md`** | **Integration** (Все 3) | Актуализирована под `D-023..D-026`: `SpaceBattle.Lib/{Collisions,Gameplay}/` (`IMatchLifecycleState` `State`), `SpaceBattle.Server/Api/` (`StartAction`/`StopAction`/`Properties.Set`), `ServerRegisterController`, `SpaceBattle.Server/Transfer/`. | 0 правок старых команд (`INV-3`); E2E «Игрок 1 молчит → Игрок 2 уничтожает все корабли → победа» зелёный на 100%/100%. |
+| **`06-auth-spectator-and-control-api.md`** | **Platform** | `HMACSHA256` Auth & роли (`Player`/`Spectator`/`Admin`), `IWebSocketSessionState` (`PlayerSessionState` / `SpectatorSessionState`), initial snapshot, `game_migrated`, `GET/POST /games`, `POST /games/from-text`, `POST /migrate/thread`, `GET /cluster/state`, `GET /metrics`, CORS (`D-027`). | 0 новых NuGet; opt-in `RequireAuth`; `100%/100%` Coverlet. |
+| **`06b-state-if-refactoring.md`** | **Defense Refactor** | Точечный рефакторинг `if` в Specs `03`–`04` (`ServerThreadLoopCommand`, `GameQuantumState`, `GameProxy`, `TransferHttpRequestBuilder`, `ServerRegisterController`, `RegisterIoCDependencyEndpointGameBase`) на GoF `State` / словари (`D-029`, `ПЗ_7`). | 0 правок замороженных команд (`INV-3`); `100%/100%` Coverlet. |
+| **`07-vue-dashboard-and-cluster.md`** | **UI (Design-only)** | Vue 3 + Vite + TS + Canvas в `dashboard/` (4 вкладки: Арена/Зритель, Кластер/Миграция, Аналитика/Метрики, Админка/Плагины) + `scripts/start-cluster.sh` (`D-028`). | Полная интерактивная демонстрация всех сценариев в браузере (реализуется после Specs `05`–`06`). |
 
 ## 3. Чеклист живых демонстраций на защите (`A1–A11`)
 
@@ -44,5 +52,5 @@ flowchart LR
 ## 4. Отложенный бэклог (Deferred Backlog — строго после сдачи `A1–A11`)
 
 - Дополнительный геймплей Event Storming: `Refuel`, `MoveToPoint`, `Meteorites`, `Bonuses`.
-- Окружающие контексты Event Storming: Контекст 1 (`Registration/Auth/PasswordReset`), Контекст 2 (`Lobby/RuleSelection`), Контекст 4 (`MatchResults/Archive`).
 - Бонус и инфраструктура: паттерн `Saga`, Zero-Downtime «горячая» миграция без паузы игры, `Nginx` Reverse Proxy перед кластером, дисковый кеш скомпилированных `.dll` адаптеров.
+- *(Контексты 1/2/4 Event Storming — Auth/Roles, Lobby/Game Creation, Cluster Read Models/Metrics — перенесены в [`06-auth-spectator-and-control-api.md`](designs/06-auth-spectator-and-control-api.md); UI-дашборд — в [`07-vue-dashboard-and-cluster.md`](designs/07-vue-dashboard-and-cluster.md).)*

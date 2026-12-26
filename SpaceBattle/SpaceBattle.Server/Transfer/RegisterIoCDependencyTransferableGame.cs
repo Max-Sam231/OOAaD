@@ -6,8 +6,6 @@ namespace SpaceBattle.Server
 {
     public class RegisterIoCDependencyTransferableGame : ICommand
     {
-        private static readonly ICommand NoopCommand = new DelegatingCommand(static () => { });
-
         public static void RegisterQuarantineDefaults()
         {
             RegisterQuarantineDefaults(TimeSpan.FromMilliseconds(200));
@@ -31,7 +29,6 @@ namespace SpaceBattle.Server
             var defaultDelay = QuarantineDelayFactory.CreateTimer();
             var defaultDuration = TimeSpan.FromMilliseconds(200);
 
-            hostScope.TryAdd("Game.State.Reindex", ReturnNoop);
             hostScope.TryAdd("Game.Transfer.Quarantine.Duration", _ => defaultDuration);
             hostScope.TryAdd("Game.Transfer.Quarantine.Delay", _ => defaultDelay);
             hostScope.TryAdd("Game.Transfer.Quarantine", ResolveQuarantineCommand);
@@ -143,8 +140,6 @@ namespace SpaceBattle.Server
                     Ioc.Resolve<IGameRouter>("Server.Router")));
         }
 
-        private static object ReturnNoop(object[] args) => NoopCommand;
-
         private static object ResolveQuarantineCommand(object[] args)
         {
             var delay = Ioc.Resolve<IQuarantineDelay>("Game.Transfer.Quarantine.Delay");
@@ -212,6 +207,11 @@ namespace SpaceBattle.Server
                     }
 
                     Register("Game.Actions.Registry", _ => activeActions);
+                    new RegisterIoCDependencyGameState(
+                        snapshot.GameId,
+                        players,
+                        snapshot.IsGameOver,
+                        snapshot.WinnerPlayerId).Execute();
 
                     if (!string.IsNullOrEmpty(rulesConfig))
                     {

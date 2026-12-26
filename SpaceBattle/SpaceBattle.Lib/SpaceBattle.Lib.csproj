@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <None Update="Adapters\Templates\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Tools\collision_matrix.csv" Link="Tools\collision_matrix.csv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
