@@ -1,5 +1,5 @@
 import { buildDefaultMatchEntities } from '../data/presets'
-import type { DynamicActionSpec } from '../types/api'
+import type { ActionIntent, DynamicActionSpec } from '../types/api'
 
 const ENTITIES_PREFIX = 'В игре есть '
 
@@ -163,9 +163,29 @@ export function compileRussianDslWithShips(
 }
 
 const KNOWN_ACTIONS: Record<string, Omit<DynamicActionSpec, 'name' | 'commandType'>> = {
-  Move: { label: 'Движение', hotkey: 'W', variant: 'primary' },
-  Rotate: { label: 'Поворот', hotkey: 'R', variant: 'default' },
-  Shoot: { label: 'Выстрел', hotkey: 'Space', variant: 'danger' }
+  Move: { label: 'Движение', hotkey: 'W', variant: 'primary', intent: 'move' },
+  Rotate: { label: 'Поворот', hotkey: 'R', variant: 'default', intent: 'rotate' },
+  Shoot: { label: 'Выстрел', hotkey: 'Space', variant: 'danger', intent: 'shoot' }
+}
+
+function inferIntentFromSteps(steps: unknown): ActionIntent | undefined {
+  if (!Array.isArray(steps)) {
+    return undefined
+  }
+  const normalized = steps.filter((s): s is string => typeof s === 'string')
+  const hasMove = normalized.includes('Commands.Move') || normalized.includes('Move')
+  const hasRotate = normalized.includes('Commands.Rotate') || normalized.includes('Rotate')
+  const hasShoot = normalized.includes('Commands.SpawnEntity') || normalized.includes('SpawnEntity')
+  if (hasShoot) {
+    return 'shoot'
+  }
+  if (hasMove && !hasRotate) {
+    return 'move'
+  }
+  if (hasRotate && !hasMove) {
+    return 'rotate'
+  }
+  return undefined
 }
 
 export function extractActionsFromRulesJson(rulesJson: string | null | undefined): DynamicActionSpec[] {
@@ -189,7 +209,7 @@ export function extractActionsFromRulesJson(rulesJson: string | null | undefined
     return []
   }
 
-  return Object.keys(actions as Record<string, unknown>).map((name) => {
+  return Object.entries(actions as Record<string, unknown>).map(([name, definition]) => {
     const known = KNOWN_ACTIONS[name]
     if (known) {
       return {
@@ -197,9 +217,47 @@ export function extractActionsFromRulesJson(rulesJson: string | null | undefined
         commandType: `Macro.${name}`,
         label: known.label,
         hotkey: known.hotkey,
-        variant: known.variant
+        variant: known.variant,
+        intent: known.intent
       }
     }
+
+    const steps =
+      definition && typeof definition === 'object' && !Array.isArray(definition)
+        ? (definition as Record<string, unknown>).steps
+        : undefined
+    const inferred = inferIntentFromSteps(steps)
+    if (inferred === 'move') {
+      return {
+        name,
+        commandType: `Macro.${name}`,
+        label: name,
+        hotkey: 'W',
+        variant: 'primary',
+        intent: 'move'
+      }
+    }
+    if (inferred === 'rotate') {
+      return {
+        name,
+        commandType: `Macro.${name}`,
+        label: name,
+        hotkey: 'R',
+        variant: 'default',
+        intent: 'rotate'
+      }
+    }
+    if (inferred === 'shoot') {
+      return {
+        name,
+        commandType: `Macro.${name}`,
+        label: name,
+        hotkey: 'Space',
+        variant: 'danger',
+        intent: 'shoot'
+      }
+    }
+
     return {
       name,
       commandType: `Macro.${name}`,

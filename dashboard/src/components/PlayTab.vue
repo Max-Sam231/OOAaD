@@ -15,6 +15,15 @@ import { useTheme } from '../composables/useTheme'
 import type { DecodedEntity, DynamicActionSpec, PlayerCommandType, ServerFrame } from '../types/api'
 import SpaceCanvas from './SpaceCanvas.vue'
 
+const props = withDefaults(
+  defineProps<{
+    active?: boolean
+  }>(),
+  {
+    active: true
+  }
+)
+
 const emit = defineEmits<{
   (e: 'open-replay', gameId: string): void
 }>()
@@ -54,15 +63,15 @@ let humanFallbackTimer: ReturnType<typeof setTimeout> | null = null
 
 const playerOwner = computed(() => session.state.userId ?? session.state.username ?? 'player-1')
 
+const winnerLabel = computed(() => (winner.value ? session.resolveOwnerName(winner.value) : null))
+
 const playerShip = computed<DecodedEntity | null>(() => {
-  const byId = entities.value.find((entity) => String(entity.id) === '1')
-  if (byId) return byId
-  return (
-    entities.value.find(
-      (entity) =>
-        entity.ownerId === playerOwner.value && entity.objectType.toLowerCase().includes('ship')
-    ) ?? null
+  const byOwner = entities.value.find(
+    (entity) =>
+      entity.ownerId === playerOwner.value && entity.objectType.toLowerCase().includes('ship')
   )
+  if (byOwner) return byOwner
+  return entities.value.find((entity) => String(entity.id) === '1') ?? null
 })
 
 const playerShipAngleDeg = computed(() => {
@@ -361,10 +370,11 @@ function sendPlayerCommand(commandType: PlayerCommandType): void {
   }
   notice.value = null
   const currentStep = step.value
+  const itemId = Number(playerShip.value?.id ?? 1)
   const sent = socketClient.sendCommand({
     id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
     type: commandType,
-    game_item_id: 1,
+    game_item_id: Number.isFinite(itemId) ? itemId : 1,
     game_id: activeGameId.value,
     player_id: playerOwner.value,
     step: currentStep
@@ -391,8 +401,16 @@ function sendPlayerCommand(commandType: PlayerCommandType): void {
   }, 1500)
 }
 
+function findActionForIntent(intent: 'move' | 'rotate' | 'shoot'): DynamicActionSpec | undefined {
+  const byIntent = activeActions.value.find((a) => a.intent === intent)
+  if (byIntent) return byIntent
+  const fallback =
+    intent === 'move' ? 'Macro.Move' : intent === 'rotate' ? 'Macro.Rotate' : 'Macro.Shoot'
+  return activeActions.value.find((a) => a.commandType === fallback)
+}
+
 function onKeyDown(event: KeyboardEvent): void {
-  if (actionsDisabled.value) {
+  if (!props.active || actionsDisabled.value) {
     return
   }
   const target = event.target as HTMLElement | null
@@ -402,17 +420,25 @@ function onKeyDown(event: KeyboardEvent): void {
       return
     }
   }
-  const hasAction = (cmd: string) => activeActions.value.some((a) => a.commandType === cmd)
   const key = event.key.toLowerCase()
-  if ((key === 'w' || key === 'ц') && hasAction('Macro.Move')) {
-    event.preventDefault()
-    sendPlayerCommand('Macro.Move')
-  } else if ((key === 'r' || key === 'к') && hasAction('Macro.Rotate')) {
-    event.preventDefault()
-    sendPlayerCommand('Macro.Rotate')
-  } else if ((event.code === 'Space' || event.key === ' ') && hasAction('Macro.Shoot')) {
-    event.preventDefault()
-    sendPlayerCommand('Macro.Shoot')
+  if (key === 'w' || key === 'ц') {
+    const action = findActionForIntent('move')
+    if (action) {
+      event.preventDefault()
+      sendPlayerCommand(action.commandType)
+    }
+  } else if (key === 'r' || key === 'к') {
+    const action = findActionForIntent('rotate')
+    if (action) {
+      event.preventDefault()
+      sendPlayerCommand(action.commandType)
+    }
+  } else if (event.code === 'Space' || event.key === ' ') {
+    const action = findActionForIntent('shoot')
+    if (action) {
+      event.preventDefault()
+      sendPlayerCommand(action.commandType)
+    }
   }
 }
 
@@ -440,12 +466,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="stack">
     <div v-if="!session.isAuthenticated.value" class="quick-start-inline row-between">
-      <div class="stack-sm">
-        <strong style="font-size: 13px">Нужен вход для игры</strong>
-        <span class="subtle" style="font-size: 12px">
-          Войдите в один клик или зарегистрируйте игрока во вкладке «Доступ».
-        </span>
-      </div>
+      <span class="subtle" style="font-size: 13px">Войдите, чтобы запускать матчи.</span>
       <button type="button" class="primary" :disabled="loggingIn" @click="handleLoginAdmin">
         Войти как admin
       </button>
@@ -479,7 +500,12 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <button type="button" class="primary" :disabled="starting" @click="handleStartGame">
+        <button
+          type="button"
+          :class="{ primary: session.isAuthenticated.value && (!activeGameId || gameOver) }"
+          :disabled="starting"
+          @click="handleStartGame"
+        >
           {{ activeGameId ? 'Новая игра' : 'Начать игру' }}
         </button>
       </div>
@@ -493,7 +519,7 @@ onBeforeUnmount(() => {
               :class="{ active: createMode === 'json' }"
               @click="createMode = 'json'"
             >
-              JSON-правила
+              JSON
             </button>
             <button
               type="button"
@@ -505,7 +531,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="createMode === 'json'" class="field">
-            <label for="play-rules-json">Правила (JSON)</label>
+            <label for="play-rules-json">Правила JSON</label>
             <textarea
               id="play-rules-json"
               v-model="rulesJson"
@@ -515,7 +541,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-else class="field">
-            <label for="play-dsl-text">Описание сценария</label>
+            <label for="play-dsl-text">Сценарий на русском DSL</label>
             <textarea id="play-dsl-text" v-model="dslText" rows="6" />
           </div>
         </div>
@@ -523,25 +549,30 @@ onBeforeUnmount(() => {
     </section>
 
     <div class="play-layout">
-      <section class="panel">
-        <div class="play-stage-bar">
-          <span class="turn-badge" :class="turnBadge.variant">{{ turnBadge.text }}</span>
-        </div>
+      <SpaceCanvas
+        :entities="entities"
+        :step="step"
+        :status="gameStatus"
+        :winner="winner"
+        :winner-label="winnerLabel"
+        :game-over="gameOver"
+        :selected-entity-id="playerShip?.id ?? 1"
+        :empty-hint="activeGameId ? '' : 'Выберите сценарий и нажмите «Начать игру».'"
+        :theme="theme"
+      >
+        <template #header-left>
+          <span v-if="activeGameId" class="turn-badge" :class="turnBadge.variant">{{ turnBadge.text }}</span>
+        </template>
+      </SpaceCanvas>
 
-        <SpaceCanvas
-          :entities="entities"
-          :step="step"
-          :status="gameStatus"
-          :winner="winner"
-          :game-over="gameOver"
-          :selected-entity-id="1"
-          :theme="theme"
-        />
-      </section>
-
-      <aside class="panel stack">
-        <div class="section-block stack-sm">
-          <h2>Ваш ход</h2>
+      <aside class="panel sidebar-panel">
+        <div class="section-block">
+          <div class="row-between">
+            <h2>Ваш ход</h2>
+            <span v-if="activeGameId && playerShip" class="mono" style="font-size: 12px; color: var(--cobalt)">
+              Корабль #{{ playerShip.id }}
+            </span>
+          </div>
           <div v-if="activeActions.length === 0" class="muted" style="font-size: 13px">
             Действия не заданы.
           </div>
@@ -552,7 +583,7 @@ onBeforeUnmount(() => {
               type="button"
               class="action-btn"
               :class="
-                action.variant === 'primary'
+                action.variant === 'primary' && activeGameId && !gameOver
                   ? 'primary'
                   : action.variant === 'danger'
                     ? 'danger'
@@ -567,73 +598,66 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="section-block stack-sm">
+        <div v-if="activeGameId && playerShip" class="section-block">
           <div class="row-between">
-            <h2>Ваш корабль (#1)</h2>
-            <span v-if="playerShip" class="badge" :class="playerShip.isAlive ? 'ok' : 'err'">
-              {{ playerShip.isAlive ? 'В строю' : 'Уничтожен' }}
-            </span>
+            <h2>Ваш корабль</h2>
+            <span v-if="!playerShip.isAlive" class="badge err">Уничтожен</span>
+            <span v-else class="mono muted" style="font-size: 12px">{{ session.resolveOwnerName(playerOwner) }}</span>
           </div>
 
-          <template v-if="playerShip">
-            <div class="stack-sm">
-              <div class="row-between" style="font-size: 12px">
-                <span class="muted">Топливо</span>
-                <span class="mono">{{ playerShip.fuel ?? '—' }}</span>
-              </div>
-              <div class="fuel-track">
-                <div class="fuel-fill" :class="fuelBarClass" :style="{ width: `${playerShipFuelRatio}%` }" />
-              </div>
+          <div class="stack-sm">
+            <div class="row-between" style="font-size: 12px">
+              <span class="muted">Топливо</span>
+              <strong class="mono">{{ playerShip.fuel ?? '—' }}</strong>
             </div>
-
-            <div class="stat-grid">
-              <div class="stat-cell">
-                <span class="stat-label">Боезапас</span>
-                <span class="stat-value">{{ playerShip.ammo ?? '—' }}</span>
-              </div>
-              <div class="stat-cell">
-                <span class="stat-label">Угол</span>
-                <span class="stat-value">{{ playerShipAngleDeg }}°</span>
-              </div>
-              <div class="stat-cell" style="grid-column: span 2">
-                <span class="stat-label">Позиция</span>
-                <span class="stat-value">({{ playerShip.x }}, {{ playerShip.y }})</span>
-              </div>
+            <div class="fuel-track">
+              <div class="fuel-fill" :class="fuelBarClass" :style="{ width: `${playerShipFuelRatio}%` }" />
             </div>
-
-            <div
-              v-if="Object.keys(playerShip.extraProperties).length > 0"
-              class="row"
-              style="gap: 6px"
-            >
-              <span
-                v-for="(val, key) in playerShip.extraProperties"
-                :key="key"
-                class="badge mono"
-              >
-                {{ key }}: {{ val }}
-              </span>
-            </div>
-          </template>
-          <div v-else class="muted" style="font-size: 13px">
-            Нажмите «Начать игру», чтобы вывести корабль на арену.
           </div>
-        </div>
 
-        <div class="section-block stack-sm">
-          <h2>Соперник (бот)</h2>
-          <div class="row-between">
-            <span class="subtle" style="font-size: 13px">Корабли в строю: {{ botAliveCount }}</span>
+          <div class="kv-grid">
+            <div class="kv-cell">
+              <span class="kv-k">Боезапас</span>
+              <span class="kv-v">{{ playerShip.ammo ?? '—' }}</span>
+            </div>
+            <div class="kv-cell">
+              <span class="kv-k">Угол</span>
+              <span class="kv-v">{{ playerShipAngleDeg }}°</span>
+            </div>
+            <div class="kv-cell full">
+              <span class="kv-k">Позиция</span>
+              <span class="kv-v">({{ playerShip.x }}, {{ playerShip.y }})</span>
+            </div>
+          </div>
+
+          <div
+            v-if="Object.keys(playerShip.extraProperties).length > 0"
+            class="row"
+            style="gap: 8px"
+          >
             <span
-              class="badge"
-              :class="turn === 'bot' ? 'warn' : botAliveCount > 0 ? 'ok' : ''"
+              v-for="(val, key) in playerShip.extraProperties"
+              :key="key"
+              class="mono muted"
+              style="font-size: 12px"
             >
-              {{ botStatusLabel }}
+              {{ key }}: {{ val }}
             </span>
           </div>
         </div>
 
         <div v-if="activeGameId" class="section-block">
+          <h2>Соперник</h2>
+          <div class="enemy-row">
+            <div>
+              <div class="enemy-name">{{ session.resolveOwnerName(botUserId) }}</div>
+              <div class="enemy-sub">В строю: {{ botAliveCount }}</div>
+            </div>
+            <span class="enemy-state">{{ botStatusLabel }}</span>
+          </div>
+        </div>
+
+        <div v-if="activeGameId" class="section-block sidebar-footer">
           <button type="button" style="width: 100%" @click="emit('open-replay', activeGameId)">
             Смотреть реплей
           </button>

@@ -21,3 +21,7 @@ code-coverage-results.md
 dashboard/node_modules/
 dashboard/dist/
 dashboard/.vite/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/questions/
+.impeccable/config.local.json

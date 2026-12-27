@@ -1,6 +1,7 @@
 import { loginUser, registerUser } from './client'
 import { decodeEntities, GameSocketClient } from './gameSocket'
-import type { AuthResponse, DecodedEntity, DynamicActionSpec, ServerFrame } from '../types/api'
+import { rememberUserName } from '../composables/useSession'
+import type { ActionIntent, AuthResponse, DecodedEntity, DynamicActionSpec, ServerFrame } from '../types/api'
 
 export interface BotParticipantConfig {
   ownerId: string
@@ -32,11 +33,27 @@ export async function ensureBotAccount(
   username: string,
   password: string
 ): Promise<AuthResponse> {
+  let auth: AuthResponse
   try {
-    return await loginUser(baseUrl, username, password)
+    auth = await loginUser(baseUrl, username, password)
   } catch {
-    return await registerUser(baseUrl, username, password, 'Player')
+    auth = await registerUser(baseUrl, username, password, 'Player')
   }
+  rememberUserName(auth.user_id, auth.username)
+  return auth
+}
+
+function findActionByIntent(
+  availableActions: DynamicActionSpec[],
+  intent: ActionIntent
+): DynamicActionSpec | undefined {
+  const byIntent = availableActions.find((a) => a.intent === intent)
+  if (byIntent) {
+    return byIntent
+  }
+  const fallbackCmd =
+    intent === 'move' ? 'Macro.Move' : intent === 'rotate' ? 'Macro.Rotate' : 'Macro.Shoot'
+  return availableActions.find((a) => a.commandType === fallbackCmd)
 }
 
 export function pickBotAction(
@@ -48,32 +65,32 @@ export function pickBotAction(
   if (availableActions.length === 0) {
     return null
   }
-  const hasAction = (cmd: string) => availableActions.some((a) => a.commandType === cmd)
+  const moveAction = findActionByIntent(availableActions, 'move')
+  const rotateAction = findActionByIntent(availableActions, 'rotate')
+  const shootAction = findActionByIntent(availableActions, 'shoot')
   const nearBounds = entity.x < 2 || entity.x > 18 || entity.y < 2 || entity.y > 18
 
-  if (nearBounds && hasAction('Macro.Rotate')) {
-    return 'Macro.Rotate'
+  if (nearBounds && rotateAction) {
+    return rotateAction.commandType
   }
 
-  const canShoot = hasAction('Macro.Shoot') && (entity.ammo ?? 1) > 0
-  if (canShoot && rng() < 0.25) {
-    return 'Macro.Shoot'
+  const canShoot = Boolean(shootAction) && (entity.ammo ?? 1) > 0
+  if (canShoot && shootAction && rng() < 0.25) {
+    return shootAction.commandType
   }
 
-  const canMove = hasAction('Macro.Move')
-  const canRotate = hasAction('Macro.Rotate')
-  if (canMove && canRotate) {
-    return rng() < 0.7 ? 'Macro.Move' : 'Macro.Rotate'
+  if (moveAction && rotateAction) {
+    return rng() < 0.7 ? moveAction.commandType : rotateAction.commandType
   }
-  if (canMove) {
-    return 'Macro.Move'
+  if (moveAction) {
+    return moveAction.commandType
   }
-  if (canRotate) {
-    return 'Macro.Rotate'
+  if (rotateAction) {
+    return rotateAction.commandType
   }
 
   const eligible = availableActions.filter((a) => {
-    if (a.commandType === 'Macro.Shoot') {
+    if (a.intent === 'shoot' || a.commandType === 'Macro.Shoot') {
       return (entity.ammo ?? 1) > 0
     }
     return true
