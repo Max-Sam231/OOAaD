@@ -255,8 +255,14 @@ onBeforeUnmount(() => {
       <aside class="panel stack">
         <div class="row-between">
           <h2>Матчи</h2>
-          <div class="row" style="gap: 6px">
-            <button type="button" class="sm primary" :disabled="startingMatch" @click="startNewBotMatch">
+          <div class="row" style="gap: 8px">
+            <button
+              type="button"
+              class="sm"
+              :class="{ primary: games.length > 0 }"
+              :disabled="startingMatch"
+              @click="startNewBotMatch"
+            >
               + Новый бой
             </button>
             <button type="button" class="sm" :disabled="loadingGames" @click="refreshGames">
@@ -266,7 +272,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="games.length === 0" class="matches-empty">
-          <div class="subtle" style="font-size: 13px">Активных матчей пока нет.</div>
+          <div class="subtle" style="font-size: 13px">Запустите автономные бои ботов 2v2 для просмотра в реальном времени.</div>
           <button
             type="button"
             class="primary"
@@ -291,17 +297,12 @@ onBeforeUnmount(() => {
               <span v-if="liveMatches.isBotRunning(game.game_id)" class="live-dot" title="Боты активны" />
               <span class="mono list-item-id">{{ formatShortId(game.game_id) }}</span>
             </span>
-            <span class="row" style="gap: 4px; flex-wrap: nowrap">
-              <span class="badge mono">T{{ game.thread_index }}</span>
+            <span class="row" style="gap: 8px; flex-wrap: nowrap">
+              <span class="mono muted" style="font-size: 12px">T{{ game.thread_index }}</span>
               <span
+                v-if="game.status.toLowerCase() !== 'running'"
                 class="badge"
-                :class="
-                  game.status.toLowerCase() === 'running'
-                    ? 'ok'
-                    : game.status.toLowerCase() === 'finished'
-                      ? ''
-                      : 'warn'
-                "
+                :class="game.status.toLowerCase() === 'finished' ? '' : 'warn'"
               >
                 {{ formatGameStatus(game.status) }}
               </span>
@@ -311,19 +312,19 @@ onBeforeUnmount(() => {
       </aside>
 
       <div class="stack">
-        <section class="panel stack">
+        <div class="panel stack" style="padding: 12px 16px">
           <div class="matches-toolbar">
             <div class="row" style="gap: 8px">
               <span class="mono" style="font-weight: 600" :title="selectedGameId || undefined">
                 {{ selectedGameId ? formatShortId(selectedGameId) : 'Матч не выбран' }}
               </span>
-              <span v-if="selectedGameId" class="badge">{{ formatGameStatus(gameStatus) }}</span>
+              <span v-if="selectedGameId" class="muted" style="font-size: 12px">{{ formatGameStatus(gameStatus) }}</span>
               <span v-if="selectedGameId && connectionBadge" class="badge" :class="connectionBadge.variant">
                 {{ connectionBadge.text }}
               </span>
             </div>
 
-            <div class="row" style="gap: 6px">
+            <div class="row" style="gap: 8px">
               <template v-if="activeLiveMatch && activeLiveMatch.status !== 'finished'">
                 <select
                   :value="activeLiveMatch.intervalMs"
@@ -351,18 +352,21 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
+        </div>
 
-          <SpaceCanvas
-            :entities="entities"
-            :step="step"
-            :status="gameStatus"
-            :winner="winner"
-            :game-over="gameOver"
-            :theme="theme"
-          />
-        </section>
+        <SpaceCanvas
+          :entities="entities"
+          :step="step"
+          :status="gameStatus"
+          :winner="winner"
+          :winner-label="winner ? session.resolveOwnerName(winner) : null"
+          :game-over="gameOver"
+          :hide-status="true"
+          :empty-hint="selectedGameId ? '' : 'Выберите матч слева или запустите новый бой.'"
+          :theme="theme"
+        />
 
-        <section class="panel stack">
+        <section v-if="selectedGameId" class="panel stack">
           <h2>Корабли ({{ ships.length }})</h2>
           <div class="table-wrap">
             <table>
@@ -383,9 +387,9 @@ onBeforeUnmount(() => {
                 <tr v-for="ship in ships" :key="ship.id">
                   <td class="mono">
                     #{{ ship.id }}
-                    <span v-if="!ship.isAlive" class="badge err" style="margin-left: 6px">Уничтожен</span>
+                    <span v-if="!ship.isAlive" class="badge err" style="margin-left: 8px">Уничтожен</span>
                   </td>
-                  <td>{{ ship.ownerId || '—' }}</td>
+                  <td>{{ session.resolveOwnerName(ship.ownerId) }}</td>
                   <td class="mono">({{ ship.x }}, {{ ship.y }})</td>
                   <td class="mono">{{ angleDeg(ship) }}°</td>
                   <td class="mono">{{ ship.fuel ?? '—' }}</td>

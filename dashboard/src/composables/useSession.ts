@@ -22,8 +22,13 @@ const DEFAULT_SESSION: StoredSession = {
   role: null
 }
 
+const HEX_GUID_RE = /^[0-9a-f]{32}$/i
+
 function loadSession(): StoredSession {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { ...DEFAULT_SESSION }
+    }
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) {
       return { ...DEFAULT_SESSION }
@@ -52,9 +57,45 @@ function loadSession(): StoredSession {
 }
 
 const state = reactive<StoredSession>(loadSession())
+const knownNames = reactive<Record<string, string>>({})
+
+if (state.userId && state.username) {
+  knownNames[state.userId] = state.username
+}
+
+export function rememberUserName(userId: string | null | undefined, username: string | null | undefined): void {
+  if (!userId || !username) {
+    return
+  }
+  const id = userId.trim()
+  const name = username.trim()
+  if (id && name) {
+    knownNames[id] = name
+  }
+}
+
+export function resolveOwnerName(ownerId: string | null | undefined): string {
+  if (!ownerId || !ownerId.trim()) {
+    return '—'
+  }
+  const id = ownerId.trim()
+  if (knownNames[id]) {
+    return knownNames[id]
+  }
+  if (state.userId === id && state.username) {
+    return state.username
+  }
+  if (HEX_GUID_RE.test(id)) {
+    return `${id.slice(0, 8)}…`
+  }
+  return id
+}
 
 function persist(): void {
   try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return
+    }
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
   } catch {
     return
@@ -70,6 +111,7 @@ export function useSession() {
     state.userId = auth.user_id
     state.username = auth.username
     state.role = auth.role
+    rememberUserName(auth.user_id, auth.username)
     persist()
   }
 
@@ -93,11 +135,14 @@ export function useSession() {
 
   return {
     state,
+    knownNames,
     isAuthenticated,
     isAdmin,
     setAuth,
     logout,
     setActiveNodeUrl,
-    setSecondaryNodeUrl
+    setSecondaryNodeUrl,
+    rememberUserName,
+    resolveOwnerName
   }
 }

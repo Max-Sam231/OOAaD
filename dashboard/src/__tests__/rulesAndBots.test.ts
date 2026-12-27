@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { compileRussianDslWithShips, extractActionsFromRulesJson } from '../api/rulesInspector'
 import { pickBotAction, TurnBasedBotClient } from '../api/botSimulation'
+import { rememberUserName, resolveOwnerName } from '../composables/useSession'
 import {
   buildLowFuelRulesJson,
   buildNoWeaponsRulesJson,
@@ -297,5 +298,36 @@ describe('TurnBasedBotClient', () => {
     expect(ws.sent).toHaveLength(0)
 
     client.disconnect()
+  })
+})
+
+describe('Russian DSL action intents and owner names', () => {
+  it('infers intents and hotkeys for Russian DSL actions and lets bots pick them', () => {
+    const compiled = compileRussianDslWithShips(RUSSIAN_DSL_PRESET, 'human-1', 'bot-2')
+    const actions = extractActionsFromRulesJson(compiled)
+
+    expect(actions.map((a) => ({ name: a.name, intent: a.intent, hotkey: a.hotkey }))).toEqual([
+      { name: 'ДвигатьсяПоПрямой', intent: 'move', hotkey: 'W' },
+      { name: 'Вращаться', intent: 'rotate', hotkey: 'R' },
+      { name: 'Стрелять', intent: 'shoot', hotkey: 'Space' }
+    ])
+
+    const nearWall = makeEntity({ x: 1, y: 10 })
+    expect(pickBotAction(nearWall, [nearWall], actions, () => 0.5)).toBe('Macro.Вращаться')
+
+    const midField = makeEntity({ x: 10, y: 10, ammo: 3 })
+    expect(pickBotAction(midField, [midField], actions, () => 0.1)).toBe('Macro.Стрелять')
+    expect(pickBotAction(midField, [midField], actions, () => 0.5)).toBe('Macro.ДвигатьсяПоПрямой')
+  })
+
+  it('resolves remembered usernames and shortens unknown 32-char hex GUIDs', () => {
+    const knownGuid = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+    const unknownGuid = 'ffeeddccbbaa99887766554433221100'
+    rememberUserName(knownGuid, 'bot-nova')
+
+    expect(resolveOwnerName(knownGuid)).toBe('bot-nova')
+    expect(resolveOwnerName(unknownGuid)).toBe('ffeeddcc…')
+    expect(resolveOwnerName('player-1')).toBe('player-1')
+    expect(resolveOwnerName('')).toBe('—')
   })
 })

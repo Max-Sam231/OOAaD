@@ -21,7 +21,7 @@ export interface UserSummaryDto {
 export interface GameSummaryDto {
   game_id: string
   thread_index: number
-  rules_version: number
+  rules_version: string | number
   current_step: number
   connections_count: number
   status: string
@@ -38,7 +38,7 @@ export interface ThreadStateDto {
   index: number
   queue_depth: number
   active_proxies: number
-  games: GameSummaryDto[]
+  games: Array<string | GameSummaryDto>
 }
 
 export interface ClusterExceptionDto {
@@ -55,7 +55,7 @@ export interface ClusterStateDto {
   scope_version: number
   ingress_paused: boolean
   threads: ThreadStateDto[]
-  recent_exceptions: ClusterExceptionDto[]
+  recent_exceptions: Array<string | ClusterExceptionDto>
 }
 
 export interface PrometheusMetrics {
@@ -100,12 +100,15 @@ export interface DecodedEntity {
   extraProperties: Record<string, string>
 }
 
+export type ActionIntent = 'move' | 'rotate' | 'shoot'
+
 export interface DynamicActionSpec {
   name: string
   commandType: string
   label: string
   hotkey?: string
   variant: 'primary' | 'default' | 'danger'
+  intent?: ActionIntent
 }
 
 export interface StateServerFrame {

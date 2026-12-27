@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { createAdmin, getClusterState, hotReloadPlugins, listUsers, loginUser, registerUser } from '../api/client'
 import { useSession } from '../composables/useSession'
 import type { UserRole, UserSummaryDto } from '../types/api'
@@ -36,7 +36,11 @@ async function refreshAdminData(): Promise<void> {
     return
   }
   try {
-    users.value = await listUsers(session.state.activeNodeUrl, session.state.token)
+    const loadedUsers = await listUsers(session.state.activeNodeUrl, session.state.token)
+    users.value = loadedUsers
+    for (const user of loadedUsers) {
+      session.rememberUserName(user.user_id, user.username)
+    }
   } catch (err) {
     notice.value = {
       kind: 'error',
@@ -110,9 +114,14 @@ async function handleHotReload(): Promise<void> {
     notice.value = { kind: 'error', text: 'Требуется токен администратора.' }
     return
   }
+  const dir = pluginsDir.value.trim()
+  if (!dir) {
+    notice.value = { kind: 'error', text: 'Укажите каталог плагинов.' }
+    return
+  }
   notice.value = null
   try {
-    await hotReloadPlugins(session.state.activeNodeUrl, pluginsDir.value || undefined, session.state.token)
+    await hotReloadPlugins(session.state.activeNodeUrl, dir, session.state.token)
     await refreshAdminData()
     notice.value = {
       kind: 'success',
@@ -126,8 +135,15 @@ async function handleHotReload(): Promise<void> {
   }
 }
 
+watch(
+  () => [session.state.token, session.state.role, session.state.activeNodeUrl],
+  () => {
+    void refreshAdminData()
+  }
+)
+
 onMounted(() => {
-  refreshAdminData()
+  void refreshAdminData()
 })
 </script>
 
@@ -147,7 +163,9 @@ onMounted(() => {
           <input id="login-pass" v-model="loginPassword" type="password" autocomplete="current-password" />
         </div>
         <div class="row">
-          <button type="button" class="primary" @click="handleLogin">Войти</button>
+          <button type="button" :class="{ primary: !session.isAuthenticated.value }" @click="handleLogin">
+            Войти
+          </button>
           <button
             v-if="session.isAuthenticated.value"
             type="button"
@@ -175,7 +193,7 @@ onMounted(() => {
             <option value="Spectator">Зритель</option>
           </select>
         </div>
-        <button type="button" class="primary" @click="handleRegister">Создать аккаунт</button>
+        <button type="button" @click="handleRegister">Создать аккаунт</button>
       </section>
     </div>
 
@@ -190,21 +208,28 @@ onMounted(() => {
           <label for="adm-pass">Пароль</label>
           <input id="adm-pass" v-model="newAdminPassword" type="password" />
         </div>
-        <button type="button" class="primary" :disabled="!session.isAdmin.value" @click="handleCreateAdmin">
+        <button type="button" :disabled="!session.isAdmin.value" @click="handleCreateAdmin">
           Назначить администратором
         </button>
       </section>
 
       <section class="panel stack">
         <div class="row-between">
-          <h2>Горячая перезагрузка плагинов</h2>
-          <span v-if="scopeVersion !== null" class="badge ok mono">GameBaseScope_v{{ scopeVersion }}</span>
+          <h2>Перезагрузка плагинов</h2>
+          <span v-if="scopeVersion !== null" class="muted mono" style="font-size: 12px">
+            GameBaseScope_v{{ scopeVersion }}
+          </span>
         </div>
         <div class="field">
-          <label for="plugins-dir">Каталог плагинов (необязательно)</label>
+          <label for="plugins-dir">Каталог плагинов</label>
           <input id="plugins-dir" v-model="pluginsDir" placeholder="./plugins" />
         </div>
-        <button type="button" class="primary" :disabled="!session.isAdmin.value" @click="handleHotReload">
+        <button
+          type="button"
+          :class="{ primary: session.isAdmin.value }"
+          :disabled="!session.isAdmin.value || !pluginsDir.trim()"
+          @click="handleHotReload"
+        >
           Перезагрузить плагины
         </button>
       </section>
@@ -227,12 +252,17 @@ onMounted(() => {
           </thead>
           <tbody>
             <tr v-if="users.length === 0">
-              <td colspan="4" class="muted">Войдите как администратор, чтобы просмотреть список.</td>
+              <td colspan="4" class="muted">
+                {{ session.isAdmin.value ? 'Список пользователей пуст.' : 'Войдите как администратор, чтобы просмотреть список.' }}
+              </td>
             </tr>
             <tr v-for="user in users" :key="user.user_id">
               <td class="mono">{{ user.user_id }}</td>
               <td>{{ user.username }}</td>
-              <td><span class="badge">{{ roleLabel(user.role) }}</span></td>
+              <td>
+                <span v-if="user.role === 'Admin'" class="badge ok">Администратор</span>
+                <span v-else>{{ roleLabel(user.role) }}</span>
+              </td>
               <td class="mono">{{ user.created_at_utc }}</td>
             </tr>
           </tbody>

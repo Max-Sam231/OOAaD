@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { DecodedEntity } from '../types/api'
 import type { ThemeMode } from '../composables/useTheme'
+import { resolveOwnerName } from '../composables/useSession'
 
 const props = withDefaults(
   defineProps<{
@@ -9,12 +10,18 @@ const props = withDefaults(
     step: number
     status: string
     winner: string | null
+    winnerLabel?: string | null
     gameOver: boolean
     selectedEntityId?: number | string | null
+    hideStatus?: boolean
+    emptyHint?: string
     theme?: ThemeMode
   }>(),
   {
+    winnerLabel: null,
     selectedEntityId: null,
+    hideStatus: false,
+    emptyHint: '',
     theme: 'light'
   }
 )
@@ -97,22 +104,69 @@ function isProjectile(objectType: string): boolean {
   return lower.includes('torpedo') || lower.includes('торпеда') || lower.includes('rocket')
 }
 
-function colorForOwner(ownerId: string, objectType: string, isDark: boolean): string {
+const displayWinner = computed(() => {
+  if (!props.winner) return null
+  return props.winnerLabel ?? resolveOwnerName(props.winner)
+})
+
+const LIGHT_TEAM_COLORS = ['#1a5c96', '#b91c1c', '#157347', '#b45309']
+const DARK_TEAM_COLORS = ['#58a6ff', '#f87171', '#4ade80', '#fbbf24']
+
+function buildOwnerColorMap(entities: DecodedEntity[]): Map<string, number> {
+  const map = new Map<string, number>()
+  let preferredOwner = ''
+  if (props.selectedEntityId !== null && props.selectedEntityId !== undefined) {
+    const selected = entities.find((e) => String(e.id) === String(props.selectedEntityId))
+    if (selected?.ownerId) {
+      preferredOwner = selected.ownerId
+    }
+  }
+  const owners = Array.from(
+    new Set(
+      entities
+        .filter((e) => !isProjectile(e.objectType) && e.ownerId)
+        .map((e) => e.ownerId)
+    )
+  ).sort((a, b) => a.localeCompare(b))
+
+  if (preferredOwner) {
+    map.set(preferredOwner, 0)
+  }
+  let slot = map.size
+  for (const owner of owners) {
+    if (!map.has(owner)) {
+      map.set(owner, slot)
+      slot += 1
+    }
+  }
+  return map
+}
+
+function colorForOwner(
+  ownerId: string,
+  objectType: string,
+  isDark: boolean,
+  ownerSlots?: Map<string, number>
+): string {
   if (isProjectile(objectType)) {
-    return isDark ? '#fbbf24' : '#d97706'
+    return isDark ? '#fbbf24' : '#cf2e22'
   }
-  if (ownerId.includes('1') || ownerId.toLowerCase().includes('alpha')) {
-    return isDark ? '#58a6ff' : '#0b6ea8'
+  const palette = isDark ? DARK_TEAM_COLORS : LIGHT_TEAM_COLORS
+  const slot = ownerSlots?.get(ownerId)
+  if (slot !== undefined) {
+    return palette[slot % palette.length]
   }
-  if (ownerId.includes('2') || ownerId.toLowerCase().includes('nova')) {
-    return isDark ? '#f87171' : '#be123c'
+  let hash = 0
+  for (let i = 0; i < ownerId.length; i++) {
+    hash = (hash * 31 + ownerId.charCodeAt(i)) >>> 0
   }
-  return isDark ? '#a3e635' : '#4d7c0f'
+  return palette[hash % palette.length]
 }
 
 function syncEntities(nextEntities: DecodedEntity[], nextStep: number): void {
   const now = performance.now()
   const isDark = props.theme === 'dark'
+  const ownerSlots = buildOwnerColorMap(nextEntities)
 
   if (nextStep === 0 || nextStep < prevStep) {
     trails.clear()
@@ -136,7 +190,7 @@ function syncEntities(nextEntities: DecodedEntity[], nextStep: number): void {
           kind: 'explosion',
           x: oldEntity.x,
           y: oldEntity.y,
-          color: colorForOwner(oldEntity.ownerId, oldEntity.objectType, isDark),
+          color: colorForOwner(oldEntity.ownerId, oldEntity.objectType, isDark, ownerSlots),
           startTime: now,
           duration: 520
         })
@@ -296,8 +350,8 @@ function autoFit(): void {
     minY = Math.min(minY, entity.y)
     maxY = Math.max(maxY, entity.y)
   }
-  const spanX = Math.max(12, maxX - minX + 10)
-  const spanY = Math.max(12, maxY - minY + 10)
+  const spanX = Math.max(12, maxX - minX + 12)
+  const spanY = Math.max(12, maxY - minY + 12)
   const scale = Math.max(10, Math.min(48, Math.min(width / spanX, height / spanY)))
   zoom.value = scale
   const centerX = (minX + maxX) / 2
@@ -326,75 +380,97 @@ function render(now: number = performance.now()): void {
   }
 
   const isDark = props.theme === 'dark'
+  const ownerSlots = buildOwnerColorMap(props.entities)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.fillStyle = isDark ? '#0e1116' : '#f8fafc'
+  ctx.fillStyle = isDark ? '#131c26' : '#fbfcfa'
   ctx.fillRect(0, 0, width, height)
 
   const scale = zoom.value
+  const rulerTop = 22
+  const rulerLeft = 28
   const worldMinX = Math.floor(-panX.value / scale) - 1
   const worldMaxX = Math.ceil((width - panX.value) / scale) + 1
   const worldMinY = Math.floor(-panY.value / scale) - 1
   const worldMaxY = Math.ceil((height - panY.value) / scale) + 1
 
-  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.07)'
+  // Minor 1x1 topographic grid
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.055)' : '#dde3db'
   ctx.lineWidth = 1
   for (let gxWorld = worldMinX; gxWorld <= worldMaxX; gxWorld++) {
     const gx = panX.value + gxWorld * scale
     ctx.beginPath()
-    ctx.moveTo(gx, 0)
+    ctx.moveTo(gx, rulerTop)
     ctx.lineTo(gx, height)
     ctx.stroke()
   }
   for (let gyWorld = worldMinY; gyWorld <= worldMaxY; gyWorld++) {
     const gy = panY.value + gyWorld * scale
     ctx.beginPath()
-    ctx.moveTo(0, gy)
+    ctx.moveTo(rulerLeft, gy)
     ctx.lineTo(width, gy)
     ctx.stroke()
   }
 
-  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.22)'
+  // Dashed midpoint contour reference lines at 10, 30, ...
+  ctx.save()
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.08)' : '#c7d1c8'
+  ctx.lineWidth = 1
+  ctx.setLineDash([5, 4])
+  const midStartX = Math.floor(worldMinX / 20) * 20 + 10
+  const midStartY = Math.floor(worldMinY / 20) * 20 + 10
+  for (let mx = midStartX; mx <= worldMaxX; mx += 20) {
+    const gx = panX.value + mx * scale
+    ctx.beginPath()
+    ctx.moveTo(gx, rulerTop)
+    ctx.lineTo(gx, height)
+    ctx.stroke()
+  }
+  for (let my = midStartY; my <= worldMaxY; my += 20) {
+    const gy = panY.value + my * scale
+    ctx.beginPath()
+    ctx.moveTo(rulerLeft, gy)
+    ctx.lineTo(width, gy)
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  // Sector 20x20 boundaries
+  ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.22)' : '#85928a'
   ctx.lineWidth = 1.25
   const sectorStartX = Math.floor(worldMinX / 20) * 20
   const sectorStartY = Math.floor(worldMinY / 20) * 20
   for (let sxWorld = sectorStartX; sxWorld <= worldMaxX; sxWorld += 20) {
     const gx = panX.value + sxWorld * scale
     ctx.beginPath()
-    ctx.moveTo(gx, 0)
+    ctx.moveTo(gx, rulerTop)
     ctx.lineTo(gx, height)
     ctx.stroke()
   }
   for (let syWorld = sectorStartY; syWorld <= worldMaxY; syWorld += 20) {
     const gy = panY.value + syWorld * scale
     ctx.beginPath()
-    ctx.moveTo(0, gy)
+    ctx.moveTo(rulerLeft, gy)
     ctx.lineTo(width, gy)
     ctx.stroke()
   }
 
-  const tickStep = scale < 16 ? 10 : 5
-  ctx.fillStyle = isDark ? 'rgba(229, 231, 235, 0.45)' : 'rgba(15, 23, 42, 0.45)'
-  ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace'
-  const axisY = Math.min(Math.max(panY.value + 12, 12), height - 6)
-  for (let tx = Math.ceil(worldMinX / tickStep) * tickStep; tx <= worldMaxX; tx += tickStep) {
-    const gx = panX.value + tx * scale
-    if (gx >= 6 && gx <= width - 20) {
-      ctx.fillText(`${tx}`, gx + 3, axisY)
-    }
-  }
-  const axisX = Math.min(Math.max(panX.value + 4, 4), width - 24)
-  for (let ty = Math.ceil(worldMinY / tickStep) * tickStep; ty <= worldMaxY; ty += tickStep) {
-    if (ty === 0) continue
-    const gy = panY.value + ty * scale
-    if (gy >= 12 && gy <= height - 6) {
-      ctx.fillText(`${ty}`, axisX, gy - 3)
+  // Sector index tags (S0,0, S1,0, ...)
+  ctx.fillStyle = isDark ? 'rgba(184, 196, 208, 0.42)' : '#748278'
+  ctx.font = '10px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+  for (let sxWorld = sectorStartX; sxWorld <= worldMaxX; sxWorld += 20) {
+    for (let syWorld = sectorStartY; syWorld <= worldMaxY; syWorld += 20) {
+      const lx = panX.value + sxWorld * scale + 6
+      const ly = panY.value + syWorld * scale + 13
+      if (lx >= rulerLeft && lx <= width - 34 && ly >= rulerTop + 8 && ly <= height - 6) {
+        ctx.fillText(`S${Math.floor(sxWorld / 20)},${Math.floor(syWorld / 20)}`, lx, ly)
+      }
     }
   }
 
   for (const item of animEntities.values()) {
     const trail = trails.get(item.entity.id)
     if (!trail || trail.length < 2) continue
-    const baseColor = colorForOwner(item.entity.ownerId, item.entity.objectType, isDark)
+    const baseColor = colorForOwner(item.entity.ownerId, item.entity.objectType, isDark, ownerSlots)
     ctx.save()
     ctx.lineCap = 'round'
     ctx.lineWidth = isProjectile(item.entity.objectType) ? 1.5 : 2
@@ -449,7 +525,7 @@ function render(now: number = performance.now()): void {
     const sy = panY.value + item.y * scale
     const angleRad = item.angle
     const color = entity.isAlive
-      ? colorForOwner(entity.ownerId, entity.objectType, isDark)
+      ? colorForOwner(entity.ownerId, entity.objectType, isDark, ownerSlots)
       : isDark
         ? '#52525b'
         : '#94a3b8'
@@ -460,10 +536,24 @@ function render(now: number = performance.now()): void {
 
     if (isSelected) {
       ctx.save()
-      ctx.strokeStyle = isDark ? '#38bdf8' : '#0284c7'
-      ctx.lineWidth = 2
+      ctx.strokeStyle = isDark ? '#58a6ff' : '#1a5c96'
+      ctx.lineWidth = 1.5
+      ctx.setLineDash([4, 3])
       ctx.beginPath()
-      ctx.arc(sx, sy, 18, 0, Math.PI * 2)
+      ctx.arc(sx, sy, 22, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // Forward vector heading tick for ships
+    if (!isProjectile(entity.objectType) && entity.isAlive) {
+      ctx.save()
+      ctx.strokeStyle = color
+      ctx.lineWidth = 1.4
+      ctx.globalAlpha = 0.72
+      ctx.beginPath()
+      ctx.moveTo(sx + Math.cos(angleRad) * 18, sy + Math.sin(angleRad) * 18)
+      ctx.lineTo(sx + Math.cos(angleRad) * 34, sy + Math.sin(angleRad) * 34)
       ctx.stroke()
       ctx.restore()
     }
@@ -472,39 +562,79 @@ function render(now: number = performance.now()): void {
     ctx.translate(sx, sy)
     ctx.rotate(angleRad)
     ctx.fillStyle = color
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.72)' : '#0f172a'
+    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.78)' : '#18222e'
     ctx.lineWidth = 1.1
     ctx.beginPath()
     if (isProjectile(entity.objectType)) {
-      ctx.moveTo(8, 0)
+      ctx.moveTo(9, 0)
       ctx.lineTo(0, -5)
-      ctx.lineTo(-8, 0)
+      ctx.lineTo(-9, 0)
       ctx.lineTo(0, 5)
     } else {
-      ctx.moveTo(13, 0)
-      ctx.lineTo(-9, -7.5)
-      ctx.lineTo(-5.5, 0)
-      ctx.lineTo(-9, 7.5)
+      ctx.moveTo(14, 0)
+      ctx.lineTo(-10, -8)
+      ctx.lineTo(-6, 0)
+      ctx.lineTo(-10, 8)
     }
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
     ctx.restore()
 
-    const displayType = translateObjectType(entity.objectType)
-    ctx.fillStyle = isDark ? '#e5e7eb' : '#111827'
-    ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, monospace'
-    ctx.fillText(`#${entity.id} ${displayType}`, sx + 13, sy - 9)
+    // Measured label plate above entity (never clips text)
+    const displayOwner = entity.ownerId ? resolveOwnerName(entity.ownerId) : translateObjectType(entity.objectType)
+    const labelText = isProjectile(entity.objectType)
+      ? `#${entity.id} ${translateObjectType(entity.objectType)}`
+      : isSelected
+        ? `#${entity.id} ${displayOwner} (${entity.x},${entity.y})`
+        : `#${entity.id} ${displayOwner}`
+    ctx.font = '600 11px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+    const textW = ctx.measureText(labelText).width
+    const plateW = textW + 12
+    const plateH = 18
+    const plateX = sx - plateW / 2
+    const plateY = sy - (isProjectile(entity.objectType) ? 28 : 42)
+    ctx.fillStyle = isProjectile(entity.objectType)
+      ? isDark
+        ? 'rgba(11, 17, 24, 0.85)'
+        : 'rgba(251, 252, 250, 0.92)'
+      : isSelected
+        ? isDark
+          ? '#0b1118'
+          : '#18222e'
+        : isDark
+          ? '#26181a'
+          : '#fcf4f4'
+    ctx.strokeStyle = isProjectile(entity.objectType)
+      ? color
+      : isSelected
+        ? isDark
+          ? '#58a6ff'
+          : '#18222e'
+        : color
+    ctx.lineWidth = 1
+    ctx.fillRect(plateX, plateY, plateW, plateH)
+    ctx.strokeRect(plateX, plateY, plateW, plateH)
+    ctx.fillStyle = isProjectile(entity.objectType)
+      ? isDark
+        ? '#fde68a'
+        : '#7f1d1d'
+      : isSelected
+        ? '#ffffff'
+        : isDark
+          ? '#fecaca'
+          : '#7f1d1d'
+    ctx.fillText(labelText, plateX + 6, plateY + 13)
 
     if (!isProjectile(entity.objectType) && entity.fuel !== null) {
       const ratio = Math.max(0, Math.min(1, entity.fuel / item.maxFuel))
-      const barW = 34
+      const barW = 38
       const barH = 4
       const bx = sx - barW / 2
-      const by = sy + 14
-      ctx.fillStyle = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'
+      const by = sy + 26
+      ctx.fillStyle = isDark ? 'rgba(255,255,255,0.16)' : '#d5dce2'
       ctx.fillRect(bx, by, barW, barH)
-      ctx.fillStyle = ratio > 0.5 ? '#10b981' : ratio >= 0.2 ? '#f59e0b' : '#ef4444'
+      ctx.fillStyle = ratio > 0.5 ? (isDark ? '#58a6ff' : '#1a5c96') : ratio >= 0.2 ? '#f59e0b' : '#cf2e22'
       ctx.fillRect(bx, by, barW * ratio, barH)
     }
 
@@ -514,11 +644,40 @@ function render(now: number = performance.now()): void {
       const gap = 2
       const totalW = maxPips * pipSize + (maxPips - 1) * gap
       const pxStart = sx - totalW / 2
-      const py = sy + 20
-      ctx.fillStyle = isDark ? '#fbbf24' : '#d97706'
+      const py = sy + 33
+      ctx.fillStyle = isDark ? '#fbbf24' : '#cf2e22'
       for (let i = 0; i < maxPips; i++) {
         ctx.fillRect(pxStart + i * (pipSize + gap), py, pipSize, pipSize)
       }
+    }
+  }
+
+  // Perimeter coordinate ruler strips (drawn on top so pan/zoom never loses coordinates)
+  ctx.fillStyle = isDark ? 'rgba(20, 29, 39, 0.94)' : 'rgba(247, 249, 245, 0.94)'
+  ctx.fillRect(0, 0, width, rulerTop)
+  ctx.fillRect(0, 0, rulerLeft, height)
+  ctx.strokeStyle = isDark ? '#243242' : '#dce1da'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(rulerLeft, rulerTop)
+  ctx.lineTo(width, rulerTop)
+  ctx.moveTo(rulerLeft, rulerTop)
+  ctx.lineTo(rulerLeft, height)
+  ctx.stroke()
+
+  const tickStep = scale < 16 ? 10 : 5
+  ctx.fillStyle = isDark ? '#8393a3' : '#5c6b77'
+  ctx.font = '10px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+  for (let tx = Math.ceil(worldMinX / tickStep) * tickStep; tx <= worldMaxX; tx += tickStep) {
+    const gx = panX.value + tx * scale
+    if (gx >= rulerLeft + 4 && gx <= width - 18) {
+      ctx.fillText(`${tx}`, gx + 2, 14)
+    }
+  }
+  for (let ty = Math.ceil(worldMinY / tickStep) * tickStep; ty <= worldMaxY; ty += tickStep) {
+    const gy = panY.value + ty * scale
+    if (gy >= rulerTop + 10 && gy <= height - 6) {
+      ctx.fillText(`${ty}`, 4, gy + 3)
     }
   }
 }
@@ -566,6 +725,10 @@ watch(
   { deep: true }
 )
 
+function handleResize(): void {
+  render()
+}
+
 onMounted(() => {
   reducedMotion =
     typeof window !== 'undefined' &&
@@ -573,7 +736,7 @@ onMounted(() => {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   syncEntities(props.entities, props.step)
   autoFit()
-  window.addEventListener('resize', () => render())
+  window.addEventListener('resize', handleResize)
 })
 
 onBeforeUnmount(() => {
@@ -581,22 +744,23 @@ onBeforeUnmount(() => {
     cancelAnimationFrame(rafId)
     rafId = null
   }
-  window.removeEventListener('resize', () => render())
+  window.removeEventListener('resize', handleResize)
 })
 </script>
 
 <template>
-  <div class="stack">
-    <div class="row-between">
-      <div class="row">
-        <span class="badge mono">Шаг: {{ step }}</span>
-        <span class="badge">{{ statusLabel }}</span>
-        <span v-if="winner" class="badge ok">Победитель: {{ winner }}</span>
+  <div class="arena-sheet">
+    <div class="arena-sheet-head">
+      <div class="arena-head-left">
+        <slot name="header-left" />
+        <span class="mono muted">Шаг {{ step }}</span>
+        <span v-if="!hideStatus" class="muted">{{ statusLabel }}</span>
+        <span v-if="displayWinner" class="badge ok">Победитель: {{ displayWinner }}</span>
       </div>
       <div class="row">
         <button type="button" class="sm" @click="autoFit">По размеру</button>
-        <button type="button" class="sm" @click="zoom = Math.min(80, zoom * 1.2); render()">+</button>
-        <button type="button" class="sm" @click="zoom = Math.max(8, zoom * 0.8); render()">−</button>
+        <button type="button" class="sm" aria-label="Приблизить" @click="zoom = Math.min(80, zoom * 1.2); render()">+</button>
+        <button type="button" class="sm" aria-label="Отдалить" @click="zoom = Math.max(8, zoom * 0.8); render()">−</button>
       </div>
     </div>
 
@@ -610,9 +774,12 @@ onBeforeUnmount(() => {
         @pointerup="onPointerUp"
         @pointerleave="onPointerUp"
       />
+      <div v-if="entities.length === 0 && !gameOver && emptyHint" class="canvas-empty-hint">
+        <span>{{ emptyHint }}</span>
+      </div>
       <div v-if="gameOver" class="canvas-overlay">
-        <div class="badge ok" style="font-size: 14px">МАТЧ ЗАВЕРШЁН</div>
-        <div>Победитель: <strong>{{ winner ?? 'Ничья' }}</strong></div>
+        <div class="overlay-title">Матч завершён</div>
+        <div>Победитель: <strong>{{ displayWinner ?? 'Ничья' }}</strong></div>
       </div>
     </div>
   </div>

@@ -299,7 +299,12 @@ onBeforeUnmount(() => {
             </a>
           </div>
 
-          <button type="button" class="primary" :disabled="loading" @click="handleLoadDemo">
+          <button
+            type="button"
+            :class="{ primary: frames.length === 0 }"
+            :disabled="loading"
+            @click="handleLoadDemo"
+          >
             Загрузить демо-матч
           </button>
 
@@ -309,7 +314,7 @@ onBeforeUnmount(() => {
               <input
                 id="replay-game-id"
                 v-model="loadGameId"
-                placeholder="например, demo-match"
+                placeholder="demo-match"
                 style="flex: 1; min-width: 0"
                 @keyup.enter="handleLoadById()"
               />
@@ -332,31 +337,33 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="field">
-            <label for="replay-json-input">JSON реплея</label>
-            <textarea
-              id="replay-json-input"
-              v-model="replayJsonInput"
-              rows="5"
-              placeholder='{"schema_version": 1, "initial_snapshot": ..., "commands": [...]}'
-            />
-          </div>
-          <button type="button" :disabled="loading" @click="handleLoadFromJson">
-            Загрузить из JSON
-          </button>
+          <details class="details-panel">
+            <summary>Загрузить из JSON</summary>
+            <div class="details-body">
+              <div class="field">
+                <label for="replay-json-input">JSON реплея</label>
+                <textarea
+                  id="replay-json-input"
+                  v-model="replayJsonInput"
+                  rows="5"
+                  placeholder='{"schema_version": 1, "initial_snapshot": ..., "commands": [...]}'
+                />
+              </div>
+              <button type="button" :disabled="loading" @click="handleLoadFromJson">
+                Применить JSON
+              </button>
+            </div>
+          </details>
         </section>
 
-        <section class="panel stack">
-          <h2>Ветвление («Что если...»)</h2>
-          <div class="muted" style="font-size: 12px">
-            Создайте новый матч с текущего шага {{ currentFrame?.step ?? 0 }} и при необходимости переопределите правила.
-          </div>
+        <section v-if="currentReplay" class="panel stack">
+          <h2>Ветвление («Что если»)</h2>
           <div class="field">
             <label for="branch-game-id">ID нового матча</label>
             <input id="branch-game-id" v-model="branchGameId" placeholder="match-branch-1" />
           </div>
           <div class="field">
-            <label for="branch-rules-override">Переопределение rules_config (JSON, необязательно)</label>
+            <label for="branch-rules-override">Переопределение правил (JSON)</label>
             <textarea
               id="branch-rules-override"
               v-model="branchRulesOverride"
@@ -364,94 +371,92 @@ onBeforeUnmount(() => {
               placeholder='{"MoveFuelCost": 0}'
             />
           </div>
-          <button
-            type="button"
-            class="primary"
-            :disabled="loading || !currentReplay"
-            @click="handleBranch"
-          >
-            Создать ветку
+          <button type="button" :disabled="loading" @click="handleBranch">
+            Создать ветку с шага {{ currentFrame?.step ?? 0 }}
           </button>
           <button
             v-if="branchedGameId"
             type="button"
             @click="emit('open-arena', branchedGameId)"
           >
-            Открыть матч в Арене ({{ branchedGameId }})
+            Открыть в «Матчах»
           </button>
         </section>
       </div>
 
       <div class="stack">
-        <section class="panel stack">
-          <SpaceCanvas
-            :entities="currentEntities"
-            :step="currentFrame?.step ?? 0"
-            :status="currentFrame?.snapshot.is_game_over ? 'finished' : 'replay'"
-            :winner="currentFrame?.snapshot.winner_player_id ?? null"
-            :game-over="Boolean(currentFrame?.snapshot.is_game_over)"
-            :theme="theme"
-          />
+        <SpaceCanvas
+          :entities="currentEntities"
+          :step="currentFrame?.step ?? 0"
+          :status="currentFrame?.snapshot.is_game_over ? 'finished' : 'replay'"
+          :winner="currentFrame?.snapshot.winner_player_id ?? null"
+          :winner-label="currentFrame?.snapshot.winner_player_id ? session.resolveOwnerName(currentFrame.snapshot.winner_player_id) : null"
+          :game-over="Boolean(currentFrame?.snapshot.is_game_over)"
+          :hide-status="true"
+          :empty-hint="frames.length === 0 ? 'Загрузите демо-матч или укажите ID матча.' : ''"
+          :theme="theme"
+        />
 
-          <div class="timeline-bar">
-            <div class="row-between">
-              <div class="row">
-                <button type="button" :disabled="frames.length === 0 || currentIndex === 0" @click="stepPrev">
-                  Шаг назад
-                </button>
-                <button type="button" class="primary" :disabled="frames.length <= 1" @click="togglePlay">
-                  {{ isPlaying ? 'Пауза' : 'Воспроизвести' }}
-                </button>
-                <button
-                  type="button"
-                  :disabled="frames.length === 0 || currentIndex >= maxIndex"
-                  @click="stepNext"
-                >
-                  Шаг вперёд
-                </button>
-              </div>
-
-              <div class="row">
-                <span class="mono subtle" style="font-size: 12px">
-                  Шаг {{ currentFrame?.step ?? 0 }} из {{ frames.length > 0 ? frames[maxIndex].step : 0 }}
-                </span>
-                <div class="segmented" role="group" aria-label="Скорость воспроизведения">
-                  <button
-                    v-for="s in [0.5, 1, 2, 4]"
-                    :key="s"
-                    type="button"
-                    :class="{ active: speed === s }"
-                    @click="setSpeed(s)"
-                  >
-                    {{ s }}×
-                  </button>
-                </div>
-              </div>
+        <div class="panel timeline-bar">
+          <div class="row-between">
+            <div class="row">
+              <button type="button" :disabled="frames.length === 0 || currentIndex === 0" @click="stepPrev">
+                Шаг назад
+              </button>
+              <button
+                type="button"
+                :class="{ primary: frames.length > 1 }"
+                :disabled="frames.length <= 1"
+                @click="togglePlay"
+              >
+                {{ isPlaying ? 'Пауза' : 'Воспроизвести' }}
+              </button>
+              <button
+                type="button"
+                :disabled="frames.length === 0 || currentIndex >= maxIndex"
+                @click="stepNext"
+              >
+                Шаг вперёд
+              </button>
             </div>
 
-            <input
-              v-model.number="currentIndex"
-              type="range"
-              :min="0"
-              :max="maxIndex"
-              :disabled="frames.length === 0"
-              aria-label="Шкала времени реплея"
-              @input="stopPlayback"
-            />
+            <div class="row">
+              <span class="mono subtle" style="font-size: 12px">
+                Шаг {{ currentFrame?.step ?? 0 }} из {{ frames.length > 0 ? frames[maxIndex].step : 0 }}
+              </span>
+              <div class="segmented" role="group" aria-label="Скорость воспроизведения">
+                <button
+                  v-for="s in [0.5, 1, 2, 4]"
+                  :key="s"
+                  type="button"
+                  :class="{ active: speed === s }"
+                  @click="setSpeed(s)"
+                >
+                  {{ s }}×
+                </button>
+              </div>
+            </div>
           </div>
-        </section>
 
-        <section class="panel stack">
+          <input
+            v-model.number="currentIndex"
+            type="range"
+            :min="0"
+            :max="maxIndex"
+            :disabled="frames.length === 0"
+            aria-label="Шкала времени реплея"
+            @input="stopPlayback"
+          />
+        </div>
+
+        <section v-if="frames.length > 0" class="panel stack">
           <div class="row-between">
             <h2>Журнал команд ({{ frames.length }})</h2>
-            <span v-if="currentFrame" class="muted mono" style="font-size: 12px">
+            <span class="muted mono" style="font-size: 12px">
               Кадр {{ currentIndex + 1 }} / {{ frames.length }}
             </span>
           </div>
           <div class="event-log">
-            <div v-if="frames.length === 0" class="muted">
-              Загрузите демо-матч или укажите ID матча, чтобы увидеть шаги.
-            </div>
             <button
               v-for="(frame, idx) in frames"
               :key="`${frame.step}-${idx}`"
@@ -460,7 +465,10 @@ onBeforeUnmount(() => {
               :class="{ active: idx === currentIndex }"
               @click="stopPlayback(); currentIndex = idx"
             >
-              <span>#{{ frame.step }} · {{ formatCommandSummary(frame) }}</span>
+              <span class="command-log-main">
+                <span class="mono muted">#{{ frame.step }}</span>
+                <span>{{ formatCommandSummary(frame) }}</span>
+              </span>
               <span class="muted">{{ Object.keys(frame.snapshot.items ?? {}).length }} об.</span>
             </button>
           </div>
